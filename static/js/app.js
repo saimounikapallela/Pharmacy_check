@@ -1,4 +1,5 @@
-/* Main frontend controller connecting all 9 pages to the FastAPI backend */
+/* Main frontend controller: connects the nine views to the FastAPI backend.
+   All displayed numbers and findings come from the API responses. */
 
 (() => {
   const API = window.PharmacyAPI;
@@ -7,15 +8,21 @@
 
   const state = {
     facilityId: 1,
+    facilityName: "",
     facilities: [],
-    catalogItems: [],
     expiryCache: [],
+    networkMapData: null,
     today: "",
     activeView: "dashboard",
+    currency: "₹",
   };
 
-  function escapeHtml(str) {
-    return String(str ?? "")
+  const REDUCE_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const $ = (id) => document.getElementById(id);
+
+  function escapeHtml(value) {
+    return String(value ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
@@ -23,34 +30,129 @@
       .replace(/'/g, "&#39;");
   }
 
+  function money(value) {
+    const amount = Number(value) || 0;
+    return `${state.currency}${amount.toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+
+  function integer(value) {
+    return Math.round(Number(value) || 0).toLocaleString();
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return "—";
+    const [year, month, day] = String(iso).split("T")[0].split("-").map(Number);
+    if (!year || !month || !day) return String(iso);
+    return new Date(year, month - 1, day).toLocaleDateString(undefined, {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
+  }
+
+  function coverLabel(days) {
+    if (days === null || days === undefined) return "—";
+    if (days >= 999) return "No demand";
+    if (days < 0) return `${Math.abs(days)} days ago`;
+    return `${days} days`;
+  }
+
+  function animateValue(element, target, formatter = integer) {
+    if (!element) return;
+    const to = Number(target) || 0;
+    if (REDUCE_MOTION) {
+      element.textContent = formatter(to);
+      return;
+    }
+    const from = Number(element.dataset.animValue || 0);
+    element.dataset.animValue = String(to);
+    cancelAnimationFrame(Number(element.dataset.animFrame || 0));
+    const start = performance.now();
+    const duration = 620;
+    const step = (now) => {
+      const progress = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      element.textContent = formatter(from + (to - from) * eased);
+      if (progress < 1) {
+        const frame = requestAnimationFrame(step);
+        element.dataset.animFrame = String(frame);
+      }
+    };
+    const frame = requestAnimationFrame(step);
+    element.dataset.animFrame = String(frame);
+  }
+
   function showToast(message, type = "info") {
-    const container = document.getElementById("toast-container");
-    const el = document.createElement("div");
-    el.className = `toast ${type === "error" ? "toast-error" : type === "warn" ? "toast-warn" : ""}`;
-    el.textContent = message;
-    container.appendChild(el);
-    setTimeout(() => el.remove(), 4800);
+    const container = $("toast-container");
+    if (!container) return;
+    const toast = document.createElement("div");
+    toast.className = `toast toast-${type}`;
+    toast.textContent = message;
+    container.appendChild(toast);
+    setTimeout(() => toast.remove(), 5200);
   }
 
   function statusBadge(status) {
     const map = {
       healthy: ["Healthy", "badge-safe"],
       safe: ["Safe", "badge-safe"],
-      warning: ["Near Expiry", "badge-warning"],
-      expiring_soon: ["Expiring Soon", "badge-warning"],
+      warning: ["Near expiry", "badge-warning"],
+      expiring_soon: ["Expiring soon", "badge-warning"],
       critical: ["Critical", "badge-danger"],
       expired: ["Expired", "badge-danger"],
-      low_stock: ["Low Stock", "badge-warning"],
-      out_of_stock: ["Out of Stock", "badge-danger"],
+      low_stock: ["Low stock", "badge-warning"],
+      out_of_stock: ["Out of stock", "badge-danger"],
       watch: ["Watch", "badge-info"],
     };
-    const [label, cls] = map[status] || [status, "badge-neutral"];
-    return `<span class="badge ${cls}">${escapeHtml(label)}</span>`;
+    const [label, className] = map[status] || [status, "badge-neutral"];
+    return `<span class="badge ${className}">${escapeHtml(label)}</span>`;
+  }
+
+  function daysRing(days, status) {
+    if (days === null || days === undefined) {
+      return `<div class="days-ring" style="--pct:0"><span>–<small>no batch</small></span></div>`;
+    }
+    const isExpired = status === "expired" || (typeof days === "number" && days < 0);
+    const numeric = typeof days === "number" ? days : 0;
+    const pct = isExpired
+      ? 100
+      : Math.max(4, Math.min(100, Math.round((Math.max(0, numeric) / 180) * 100)));
+    const color =
+      status === "expired"
+        ? "#d84548"
+        : status === "critical"
+        ? "#d98f24"
+        : status === "warning"
+        ? "#e0b04b"
+        : "#12b3a4";
+    const main = isExpired ? Math.abs(numeric) : Math.min(numeric, 999);
+    const sub = isExpired ? "ago" : "days";
+    return `<div class="days-ring" style="--pct:${pct};--ring:${color}" title="${escapeHtml(
+      coverLabel(numeric)
+    )}"><span>${main}<small>${sub}</small></span></div>`;
+  }
+
+  function setPanelContent(id, html) {
+    const element = $(id);
+    if (!element) return;
+    element.classList.remove("empty-state");
+    element.innerHTML = html;
+  }
+
+  function debounce(fn, wait = 260) {
+    let timer = null;
+    return (...args) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => fn(...args), wait);
+    };
   }
 
   function toggleMobileSidebar(open) {
-    document.getElementById("sidebar").classList.toggle("open", open);
-    document.getElementById("sidebar-backdrop").classList.toggle("hidden", !open);
+    $("sidebar")?.classList.toggle("open", open);
+    $("sidebar-backdrop")?.classList.toggle("hidden", !open);
   }
 
   async function switchView(viewName, options = {}) {
@@ -60,219 +162,430 @@
     document.querySelectorAll(".nav-item").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.view === viewName);
     });
-    document.querySelectorAll(".view").forEach((sec) => {
-      sec.classList.toggle("active", sec.id === `view-${viewName}`);
+    document.querySelectorAll(".view").forEach((section) => {
+      section.classList.toggle("active", section.id === `view-${viewName}`);
     });
+    window.scrollTo({ top: 0, behavior: REDUCE_MOTION ? "auto" : "smooth" });
     await refreshActiveView(options);
   }
 
   async function refreshActiveView(options = {}) {
+    const loaders = {
+      dashboard: loadDashboard,
+      inventory: loadInventory,
+      "stock-in": () => loadStockInPage(options.barcode),
+      "stock-out": () => loadStockOutPage(options.barcode),
+      scanner: () => loadScannerPage(options.barcode),
+      expiry: loadExpiryPage,
+      network: loadNetworkPage,
+      procurement: loadProcurementPage,
+      intelligence: loadIntelligencePage,
+    };
+    const loader = loaders[state.activeView];
+    if (!loader) return;
     try {
-      if (state.activeView === "dashboard") {
-        await loadDashboard();
-      } else if (state.activeView === "inventory") {
-        await loadInventory();
-      } else if (state.activeView === "stock-in") {
-        await loadStockInPage(options.barcode);
-      } else if (state.activeView === "stock-out") {
-        await loadStockOutPage(options.barcode);
-      } else if (state.activeView === "scanner") {
-        await loadScannerPage(options.barcode);
-      } else if (state.activeView === "expiry") {
-        await loadExpiryPage();
-      } else if (state.activeView === "network") {
-        await loadNetworkPage();
-      } else if (state.activeView === "procurement") {
-        await loadProcurementPage();
-      } else if (state.activeView === "intelligence") {
-        await loadIntelligencePage();
-      }
-    } catch (err) {
-      showToast(err.message, "error");
+      await loader();
+    } catch (error) {
+      console.error(error);
+      showToast(error.message || "Unable to load this view.", "error");
     }
   }
 
-  async function loadFacilities() {
-    const [health, facData] = await Promise.all([API.getHealth(), API.getFacilities()]);
-    state.today = health.today;
-    document.getElementById("today-date").textContent = health.today;
+  /* ---------- Shared data ---------- */
 
-    state.facilities = facData.facilities || [];
-    const sel = document.getElementById("facility-select");
-    sel.innerHTML = state.facilities
+  async function loadFacilities() {
+    const [health, facilityData] = await Promise.all([API.getHealth(), API.getFacilities()]);
+    state.today = health.today;
+    state.currency = health.currency || state.currency;
+    $("today-date").textContent = health.today;
+
+    document.querySelectorAll(".currency-label").forEach((node) => {
+      node.textContent = state.currency;
+    });
+
+    state.facilities = facilityData.facilities || [];
+    const select = $("facility-select");
+    select.innerHTML = state.facilities
       .map(
-        (f) =>
-          `<option value="${f.id}">${escapeHtml(f.name)}${f.is_primary ? " (Primary)" : ` (${f.distance_km} km)`}</option>`
+        (facility) =>
+          `<option value="${facility.id}">${escapeHtml(facility.name)}${
+            facility.is_primary ? " · primary" : ` · ${facility.distance_km} km`
+          }</option>`
       )
       .join("");
-    if (!state.facilities.some((f) => f.id === state.facilityId) && state.facilities.length) {
+
+    if (!state.facilities.some((facility) => facility.id === state.facilityId) && state.facilities.length) {
       state.facilityId = state.facilities[0].id;
     }
-    sel.value = String(state.facilityId);
+    select.value = String(state.facilityId);
+
+    renderSidebarNetwork();
+  }
+
+  function renderSidebarNetwork() {
+    const container = $("sidebar-network");
+    if (!container) return;
+    if (!state.facilities.length) {
+      container.innerHTML = `<div class="sidebar-net-empty">No facilities registered.</div>`;
+      return;
+    }
+    container.innerHTML = state.facilities
+      .map(
+        (facility) => `
+        <div class="net-row" title="${escapeHtml(facility.name)}">
+          <span class="status-dot is-${escapeHtml(facility.status)}"></span>
+          <div class="net-row-body">
+            <strong>${escapeHtml(facility.name)}</strong>
+            <small>${facility.active_skus} SKUs · ${facility.alert_batches} alerts</small>
+          </div>
+          <span class="net-row-value">${integer(facility.usable_units)}u</span>
+        </div>`
+      )
+      .join("");
   }
 
   async function loadCatalogItems() {
-    const inv = await API.getInventory(state.facilityId, "", "all");
-    state.catalogItems = inv.items || [];
-    return state.catalogItems;
+    const inventory = await API.getInventory(state.facilityId, "", "all");
+    return inventory.items || [];
+  }
+
+  /* ---------- Dashboard ---------- */
+
+  async function loadDashboard() {
+    const data = await API.getDashboard(state.facilityId);
+    const kpis = data.kpis;
+    state.today = data.today;
+    state.facilityName = data.facility_name;
+    state.currency = data.currency || state.currency;
+    $("today-date").textContent = data.today;
+
+    $("hero-facility-name").textContent = data.facility_name;
+    animateValue($("kpi-facilities"), kpis.network_facilities);
+    animateValue($("kpi-units"), kpis.total_usable_units);
+    animateValue($("kpi-expiry"), kpis.expiry_alerts);
+    animateValue($("kpi-stockouts"), kpis.critical_stockouts);
+    animateValue($("kpi-surplus"), kpis.surplus_units);
+    animateValue($("kpi-transfers"), kpis.redistribution_matches);
+
+    $("kpi-units-note").textContent = `${kpis.total_skus} active SKUs · ${money(kpis.supply_value)} on hand`;
+    $("kpi-expiry-note").textContent = `${integer(kpis.expiring_soon_units)} units ≤30d · ${integer(
+      kpis.expired_units
+    )} expired`;
+    $("kpi-stockouts-note").textContent = `${kpis.warning_stockouts} more on warning`;
+
+    $("hero-health-ring").style.setProperty("--value", Number(kpis.stock_health_pct) || 0);
+    $("hero-health").textContent = `${Math.round(Number(kpis.stock_health_pct) || 0)}%`;
+    animateValue($("hero-risk-value"), kpis.value_at_risk, money);
+    $("hero-risk-note").textContent = `across ${kpis.expiry_alerts} at-risk batches (90-day window)`;
+
+    const next = kpis.next_stockout;
+    if (next) {
+      $("hero-next-name").textContent = next.medicine_name;
+      $("hero-next-note").textContent = `In ${coverLabel(next.days_remaining)} · ${fmtDate(
+        next.predicted_stockout_date
+      )}`;
+    } else {
+      $("hero-next-name").textContent = "No shortage forecast";
+      $("hero-next-note").textContent = "Every SKU has cover beyond its warning line.";
+    }
+
+    renderSignals(kpis);
+    $("trend-foot").textContent = trendFoot(data.charts.consumption_trend.values);
+    $("nav-badge-expiry").textContent = kpis.expiry_alerts;
+    $("nav-badge-expiry").hidden = kpis.expiry_alerts === 0;
+    $("nav-badge-network").textContent = kpis.redistribution_matches;
+    $("nav-badge-network").hidden = kpis.redistribution_matches === 0;
+
+    Charts.renderDashboardCharts(data.charts);
+    renderDemandLists(
+      data.charts.demand_comparison.high_demand || [],
+      data.charts.demand_comparison.least_bought || []
+    );
+    renderDecisionCards("dashboard-decisions", data.top_decisions || []);
+  }
+
+  function trendFoot(values) {
+    const total = values.reduce((sum, value) => sum + value, 0);
+    const average = values.length ? Math.round(total / values.length) : 0;
+    return `${integer(total)} units dispensed in 14 days · ${average}/day average`;
+  }
+
+  function renderSignals(kpis) {
+    const container = $("dashboard-signals");
+    if (!container) return;
+    const signals = [];
+    if (kpis.critical_stockouts > 0) {
+      signals.push(
+        `<span class="signal is-critical"><span class="signal-dot"></span>${kpis.critical_stockouts} critical stockout${
+          kpis.critical_stockouts === 1 ? "" : "s"
+        }</span>`
+      );
+    }
+    if (kpis.expiry_alerts > 0) {
+      signals.push(
+        `<span class="signal is-warning"><span class="signal-dot"></span>${kpis.expiry_alerts} expiry batches flagged</span>`
+      );
+    }
+    if (kpis.redistribution_matches > 0) {
+      signals.push(
+        `<span class="signal is-healthy"><span class="signal-dot"></span>${kpis.redistribution_matches} redistribution matches</span>`
+      );
+    }
+    if (!signals.length) {
+      signals.push(
+        `<span class="signal is-healthy"><span class="signal-dot"></span>No active supply risks</span>`
+      );
+    }
+    signals.push(
+      `<span class="signal"><span class="signal-dot"></span>${integer(kpis.surplus_units)} surplus units above target cover</span>`
+    );
+    container.innerHTML = signals.join("");
+  }
+
+  function renderDemandLists(high, low) {
+    const container = $("demand-summary-lists");
+    if (!container) return;
+    container.innerHTML = `
+      <div class="demand-col">
+        <div class="demand-col-head"><span class="demand-mark is-high"></span>Highest demand</div>
+        ${
+          high.length
+            ? high
+                .map(
+                  (item) => `<div class="demand-item"><span>${escapeHtml(item.name)}</span><strong>${integer(
+                    item.sold_30d
+                  )} sold</strong></div>`
+                )
+                .join("")
+            : `<p class="muted">No dispensing history.</p>`
+        }
+      </div>
+      <div class="demand-col">
+        <div class="demand-col-head"><span class="demand-mark is-low"></span>Least bought</div>
+        ${
+          low.length
+            ? low
+                .map(
+                  (item) => `<div class="demand-item"><span>${escapeHtml(item.name)}</span><strong>${integer(
+                    item.usable_units
+                  )}u left</strong></div>`
+                )
+                .join("")
+            : `<p class="muted">No slow movers detected.</p>`
+        }
+      </div>`;
+  }
+
+  function decisionBadge(severity, category) {
+    const className = severity === "critical" ? "badge-danger" : severity === "warning" ? "badge-warning" : "badge-info";
+    return `<span class="badge ${className}">${escapeHtml(category)}</span>`;
   }
 
   function renderDecisionCards(targetId, items) {
-    const el = document.getElementById(targetId);
+    const container = $(targetId);
+    if (!container) return;
     if (!items.length) {
-      el.innerHTML = `<p class="muted">No active supply or expiry risks detected for this facility.</p>`;
+      container.innerHTML = `<div class="empty-state"><svg class="icon"><use href="#i-shield"></use></svg><p>No active supply or expiry risks detected for this facility.</p></div>`;
       return;
     }
-    el.innerHTML = items
+    container.innerHTML = items
       .map(
-        (d) => `
-      <div class="decision-card sev-${escapeHtml(d.severity)}">
-        <div class="decision-title">
-          <strong>${escapeHtml(d.headline)}</strong>
-          <span class="badge badge-${d.severity === "critical" ? "danger" : d.severity === "warning" ? "warning" : "info"}">${escapeHtml(d.category)}</span>
+        (decision) => `
+      <article class="decision-card sev-${escapeHtml(decision.severity)}">
+        <div class="decision-top">
+          <div class="decision-title">${escapeHtml(decision.headline)}</div>
+          ${decisionBadge(decision.severity, decision.category)}
         </div>
-        <div class="decision-meta"><strong>Why:</strong> ${escapeHtml(d.why)}</div>
-        <div class="decision-meta"><strong>Affected:</strong> ${d.affected_facilities.map(escapeHtml).join(" | ")}</div>
-        <div class="decision-action">Action: ${escapeHtml(d.recommended_action)}</div>
-      </div>`
+        <div class="decision-why">${escapeHtml(decision.why)}</div>
+        ${
+          Array.isArray(decision.evidence) && decision.evidence.length
+            ? `<div class="evidence-grid">${decision.evidence
+                .map(
+                  (item) =>
+                    `<span class="evidence-item">${escapeHtml(item.label)}: <strong>${escapeHtml(
+                      item.value
+                    )}</strong></span>`
+                )
+                .join("")}</div>`
+            : ""
+        }
+        <div class="decision-action"><strong>Recommended action</strong>${escapeHtml(
+          decision.recommended_action
+        )}</div>
+        ${decision.impact ? `<div class="decision-impact">${escapeHtml(decision.impact)}</div>` : ""}
+        <div class="decision-meta">Affected: ${escapeHtml(
+          (decision.affected_facilities || []).join(" · ")
+        )}</div>
+      </article>`
       )
       .join("");
   }
 
-  /* ---------- 1. DASHBOARD ---------- */
-  async function loadDashboard() {
-    const data = await API.getDashboard(state.facilityId);
-    state.today = data.today;
-    document.getElementById("today-date").textContent = data.today;
+  /* ---------- Inventory ---------- */
 
-    const k = data.kpis;
-    document.getElementById("kpi-skus").textContent = k.total_skus;
-    document.getElementById("kpi-units").textContent = k.total_usable_units;
-    document.getElementById("kpi-expiry").textContent = `${k.expiring_soon_units} / ${k.expired_units}`;
-    document.getElementById("kpi-stockouts").textContent = k.critical_stockouts;
-    document.getElementById("kpi-transfers").textContent = k.redistribution_matches;
-
-    Charts.renderDashboardCharts(data.charts);
-
-    const high = data.charts.demand_comparison.high_demand || [];
-    const low = data.charts.demand_comparison.least_bought || [];
-    document.getElementById("demand-summary-lists").innerHTML = `
-      <div>
-        <strong>Highest Demand (Prioritize):</strong>
-        <ul>${high.map((m) => `<li>${escapeHtml(m.name)} (${m.sold_30d} sold/30d)</li>`).join("")}</ul>
-      </div>
-      <div>
-        <strong>Least Bought (Avoid Over-Stock):</strong>
-        <ul>${low.map((m) => `<li>${escapeHtml(m.name)} (${m.sold_30d} sold/30d, ${m.usable_units}u left)</li>`).join("")}</ul>
-      </div>
-    `;
-
-    renderDecisionCards("dashboard-decisions", data.top_decisions || []);
-  }
-
-  /* ---------- 2. INVENTORY ---------- */
   async function loadInventory() {
-    const search = document.getElementById("inventory-search").value;
-    const status = document.getElementById("inventory-filter").value;
+    const search = $("inventory-search").value;
+    const status = $("inventory-filter").value;
     const data = await API.getInventory(state.facilityId, search, status);
 
-    const tbody = document.getElementById("inventory-tbody");
+    const usableUnits = data.items.reduce((sum, item) => sum + item.usable_units, 0);
+    const lowStock = data.items.filter((item) => item.usable_units <= item.min_stock_level).length;
+    const batchLines = data.items.reduce((sum, item) => sum + item.batches.length, 0);
+    $("inventory-count").textContent = `${data.count} medicines`;
+    $("inv-stat-units").textContent = integer(usableUnits);
+    $("inv-stat-low").textContent = integer(lowStock);
+    $("inv-stat-batches").textContent = integer(batchLines);
+
+    const tbody = $("inventory-tbody");
     if (!data.items.length) {
-      tbody.innerHTML = `<tr><td colspan="8" class="muted">No medicines found for this filter in the database.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="table-empty">No medicines match this filter at the selected facility.</td></tr>`;
       return;
     }
 
     tbody.innerHTML = data.items
       .map((item) => {
-        const expText = item.earliest_expiry
-          ? `${item.earliest_expiry} (${item.earliest_days_to_expiry < 0 ? `${Math.abs(item.earliest_days_to_expiry)}d ago` : `in ${item.earliest_days_to_expiry}d`})`
-          : "No batches";
-
+        const meterMax = Math.max(1, item.min_stock_level * 2);
+        const pct = Math.min(100, Math.round((item.usable_units / meterMax) * 100));
+        const meterClass =
+          item.usable_units === 0 ? "is-out" : item.usable_units <= item.min_stock_level ? "is-low" : "";
         const batchChips = item.batches
-          .map((b) => {
-            const cls = b.expiry_status === "expired" ? "chip-expired" : b.expiry_status === "critical" ? "chip-critical" : "";
-            return `<span class="batch-chip ${cls}">${escapeHtml(b.batch_number)}: <strong>${b.quantity}</strong>u &bull; ${escapeHtml(b.expiry_date)} (${b.days_to_expiry}d)</span>`;
+          .map((batch) => {
+            const chipClass =
+              batch.expiry_status === "expired"
+                ? "chip-expired"
+                : batch.expiry_status === "critical"
+                ? "chip-critical"
+                : "";
+            return `<span class="batch-chip ${chipClass}">${escapeHtml(batch.batch_number)}: <strong>${
+              batch.quantity
+            }u</strong> · ${fmtDate(batch.expiry_date)}</span>`;
           })
           .join("");
 
         return `
           <tr>
             <td>
-              <strong>${escapeHtml(item.name)}</strong>
-              <div class="muted">${escapeHtml(item.generic_name)} &bull; <code>${escapeHtml(item.barcode)}</code></div>
-              <div class="batch-chips">${batchChips}</div>
+              <span class="cell-title">${escapeHtml(item.name)}</span>
+              <div class="cell-sub">${escapeHtml(item.generic_name || "—")} · ${escapeHtml(item.category)} · <code>${escapeHtml(
+          item.barcode
+        )}</code></div>
+              <div class="batch-chips">${batchChips || `<span class="cell-sub">No active batches</span>`}</div>
             </td>
             <td>${escapeHtml(item.category)}</td>
-            <td>$${Number(item.unit_rate).toFixed(2)}</td>
-            <td><strong>${item.usable_units}</strong> <span class="muted">(min ${item.min_stock_level})</span></td>
-            <td>${item.expired_units > 0 ? `<span class="badge badge-danger">${item.expired_units}</span>` : "0"}</td>
-            <td>${escapeHtml(expText)}</td>
-            <td>${statusBadge(item.overall_status)}</td>
+            <td>${money(item.unit_rate)}</td>
             <td>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button class="btn btn-outline btn-sm" data-goto-in="${escapeHtml(item.barcode)}">+ In</button>
-                <button class="btn btn-accent btn-sm" data-goto-out="${escapeHtml(item.barcode)}">Sell</button>
+              <div class="stock-cell">
+                <div class="stock-line"><strong>${integer(item.usable_units)}</strong><span>u · min ${integer(
+          item.min_stock_level
+        )}</span></div>
+                <div class="stock-meter ${meterClass}"><span style="width:${pct}%"></span></div>
+                <span class="meter-caption">${
+                  item.expired_units > 0
+                    ? `${integer(item.expired_units)} expired units`
+                    : `${pct}% of 2× minimum level`
+                }</span>
+              </div>
+            </td>
+            <td>
+              <div class="expiry-cell">
+                ${daysRing(item.earliest_days_to_expiry, item.overall_status === "expired" ? "expired" : item.earliest_days_to_expiry <= 30 ? "critical" : item.earliest_days_to_expiry <= 90 ? "warning" : "safe")}
+                <div>
+                  <span class="expiry-date">${item.earliest_expiry ? fmtDate(item.earliest_expiry) : "No batch"}</span>
+                  <span class="expiry-note">${coverLabel(item.earliest_days_to_expiry)}</span>
+                </div>
+              </div>
+            </td>
+            <td>${statusBadge(item.overall_status)}</td>
+            <td class="align-right">
+              <div class="row-actions">
+                <button class="btn btn-outline btn-sm" data-goto-in="${escapeHtml(item.barcode)}">Stock in</button>
+                <button class="btn btn-dark btn-sm" data-goto-out="${escapeHtml(item.barcode)}">Dispense</button>
               </div>
             </td>
           </tr>`;
       })
       .join("");
 
-    tbody.querySelectorAll("[data-goto-in]").forEach((btn) =>
-      btn.addEventListener("click", () => switchView("stock-in", { barcode: btn.dataset.gotoIn }))
+    tbody.querySelectorAll("[data-goto-in]").forEach((button) =>
+      button.addEventListener("click", () => switchView("stock-in", { barcode: button.dataset.gotoIn }))
     );
-    tbody.querySelectorAll("[data-goto-out]").forEach((btn) =>
-      btn.addEventListener("click", () => switchView("stock-out", { barcode: btn.dataset.gotoOut }))
+    tbody.querySelectorAll("[data-goto-out]").forEach((button) =>
+      button.addEventListener("click", () => switchView("stock-out", { barcode: button.dataset.gotoOut }))
     );
   }
 
-  /* ---------- 3. STOCK IN PAGE ---------- */
-  function renderBatchListHtml(inv) {
-    if (!inv || !inv.found) return `<p class="muted">New barcode &mdash; will be registered on submit.</p>`;
-    const batchesHtml = inv.batches.length
-      ? inv.batches
+  /* ---------- Batch tables ---------- */
+
+  function renderBatchListHtml(inventory) {
+    if (!inventory || !inventory.found) {
+      return `<div class="alert-line alert-info">New barcode — details will be registered when you save the stock-in.</div>`;
+    }
+    const rows = inventory.batches.length
+      ? inventory.batches
           .map(
-            (b) => `
-          <tr>
-            <td><strong>${escapeHtml(b.batch_number)}</strong></td>
-            <td>${b.quantity}</td>
-            <td>${escapeHtml(b.expiry_date)}</td>
-            <td>${b.days_to_expiry}d</td>
-            <td>${statusBadge(b.expiry_status)}</td>
-          </tr>`
+            (batch) => `
+        <tr>
+          <td><span class="cell-title">${escapeHtml(batch.batch_number)}</span></td>
+          <td>${integer(batch.quantity)}</td>
+          <td>${fmtDate(batch.expiry_date)}</td>
+          <td>
+            <div class="expiry-cell">
+              ${daysRing(batch.days_to_expiry, batch.expiry_status)}
+              <span class="expiry-note">${coverLabel(batch.days_to_expiry)}</span>
+            </div>
+          </td>
+          <td>${statusBadge(batch.expiry_status)}</td>
+        </tr>`
           )
           .join("")
-      : `<tr><td colspan="5" class="muted">No active batches at this facility.</td></tr>`;
+      : `<tr><td colspan="5" class="table-empty">No active batches at this facility.</td></tr>`;
 
     return `
-      <div style="margin-bottom:12px;">
-        <strong>${escapeHtml(inv.medicine.name)}</strong> (<code>${escapeHtml(inv.barcode)}</code>)
-        <div class="muted">Usable: <strong>${inv.usable_units}</strong>u &bull; Expired: <strong>${inv.expired_units}</strong>u &bull; Rate: $${Number(inv.medicine.unit_rate).toFixed(2)}</div>
+      <div class="panel-head" style="margin-bottom:10px;">
+        <div>
+          <span class="cell-title">${escapeHtml(inventory.medicine.name)}</span>
+          <div class="cell-sub">${escapeHtml(inventory.medicine.generic_name || "—")} · <code>${escapeHtml(
+      inventory.barcode
+    )}</code></div>
+        </div>
+        <div class="map-totals">
+          <span>${integer(inventory.usable_units)} usable</span>
+          ${inventory.expired_units > 0 ? `<span>${integer(inventory.expired_units)} expired</span>` : ""}
+          <span>${money(inventory.medicine.unit_rate)} / unit</span>
+        </div>
       </div>
       <div class="table-wrap">
-        <table class="data-table">
-          <thead><tr><th>Batch</th><th>Qty</th><th>Expiry</th><th>Days</th><th>Status</th></tr></thead>
-          <tbody>${batchesHtml}</tbody>
+        <table class="data-table" style="min-width:520px;">
+          <thead><tr><th>Batch</th><th>Qty</th><th>Expiry</th><th>Countdown</th><th>Status</th></tr></thead>
+          <tbody>${rows}</tbody>
         </table>
       </div>`;
   }
 
+  /* ---------- Stock in ---------- */
+
   async function loadStockInPage(prefillBarcode = "") {
     const items = await loadCatalogItems();
-    const sel = document.getElementById("in-med-select");
-    sel.innerHTML = `<option value="">-- Select medicine from database --</option>` +
-      items.map((m) => `<option value="${escapeHtml(m.barcode)}">${escapeHtml(m.name)} (${escapeHtml(m.barcode)}) - ${m.usable_units}u</option>`).join("");
+    const select = $("in-med-select");
+    select.innerHTML =
+      `<option value="">— Select a catalogue medicine —</option>` +
+      items
+        .map(
+          (item) =>
+            `<option value="${escapeHtml(item.barcode)}">${escapeHtml(item.name)} · ${item.usable_units}u</option>`
+        )
+        .join("");
 
-    const expInput = document.getElementById("in-expiry");
-    if (!expInput.value) {
-      const def = new Date();
-      def.setMonth(def.getMonth() + 12);
-      expInput.value = def.toISOString().slice(0, 10);
+    const expiryInput = $("in-expiry");
+    if (!expiryInput.value) {
+      const nextYear = new Date();
+      nextYear.setMonth(nextYear.getMonth() + 12);
+      expiryInput.value = nextYear.toISOString().slice(0, 10);
     }
 
     if (prefillBarcode) {
-      document.getElementById("in-barcode").value = prefillBarcode;
-      sel.value = prefillBarcode;
+      $("in-barcode").value = prefillBarcode;
+      select.value = prefillBarcode;
       await handleStockInLookup(prefillBarcode);
     }
   }
@@ -280,349 +593,606 @@
   async function handleStockInLookup(rawCode) {
     if (!rawCode) return;
     try {
-      const res = await API.lookupBarcode(rawCode, state.facilityId);
-      const infoBanner = document.getElementById("in-lookup-info");
-      infoBanner.classList.remove("hidden");
-      if (res.found && res.medicine) {
-        document.getElementById("in-name").value = res.medicine.name;
-        document.getElementById("in-generic").value = res.medicine.generic_name || "";
-        document.getElementById("in-category").value = res.medicine.category;
-        document.getElementById("in-rate").value = res.medicine.unit_rate;
-        document.getElementById("in-min-stock").value = res.medicine.min_stock_level;
-        document.getElementById("in-med-select").value = res.barcode;
-        infoBanner.innerHTML = `Recognized <strong>${escapeHtml(res.medicine.name)}</strong> &mdash; Current usable stock: <strong>${res.usable_units}</strong> units.`;
+      const result = await API.lookupBarcode(rawCode, state.facilityId);
+      const banner = $("in-lookup-info");
+      banner.classList.remove("hidden");
+      if (result.found && result.medicine) {
+        $("in-name").value = result.medicine.name;
+        $("in-generic").value = result.medicine.generic_name || "";
+        $("in-category").value = result.medicine.category;
+        $("in-rate").value = result.medicine.unit_rate;
+        $("in-min-stock").value = result.medicine.min_stock_level;
+        $("in-med-select").value = result.barcode;
+        banner.innerHTML = `Recognised <strong>${escapeHtml(
+          result.medicine.name
+        )}</strong> — current usable stock <strong>${integer(result.usable_units)}</strong> units.`;
       } else {
-        if (res.parsed?.name) document.getElementById("in-name").value = res.parsed.name;
-        if (res.parsed?.rate) document.getElementById("in-rate").value = res.parsed.rate;
-        if (res.parsed?.expiry_date) document.getElementById("in-expiry").value = res.parsed.expiry_date;
-        infoBanner.innerHTML = `New barcode <code>${escapeHtml(res.barcode)}</code> &mdash; Enter medicine details and units received.`;
+        if (result.parsed?.name) $("in-name").value = result.parsed.name;
+        if (result.parsed?.rate) $("in-rate").value = result.parsed.rate;
+        if (result.parsed?.expiry_date) $("in-expiry").value = result.parsed.expiry_date;
+        banner.innerHTML = `New barcode <code>${escapeHtml(
+          result.barcode
+        )}</code> — enter medicine details and units received.`;
       }
-      document.getElementById("in-result-panel").innerHTML = renderBatchListHtml(res);
-      document.getElementById("in-units").focus();
-    } catch (err) {
-      showToast(err.message, "error");
+      setPanelContent("in-result-panel", renderBatchListHtml(result));
+      $("in-units").focus();
+    } catch (error) {
+      console.error(error);
+      showToast(error.message, "error");
     }
   }
 
-  /* ---------- 4. STOCK OUT PAGE ---------- */
+  /* ---------- Stock out ---------- */
+
   async function loadStockOutPage(prefillBarcode = "") {
     const items = await loadCatalogItems();
-    const sel = document.getElementById("out-med-select");
-    sel.innerHTML = `<option value="">-- Select medicine from active facility --</option>` +
-      items.map((m) => `<option value="${escapeHtml(m.barcode)}">${escapeHtml(m.name)} (${m.usable_units}u usable)</option>`).join("");
+    const select = $("out-med-select");
+    select.innerHTML =
+      `<option value="">— Select a medicine at this facility —</option>` +
+      items
+        .map(
+          (item) =>
+            `<option value="${escapeHtml(item.barcode)}">${escapeHtml(item.name)} · ${item.usable_units}u usable</option>`
+        )
+        .join("");
 
     if (prefillBarcode) {
-      document.getElementById("out-barcode").value = prefillBarcode;
-      sel.value = prefillBarcode;
+      $("out-barcode").value = prefillBarcode;
+      select.value = prefillBarcode;
       await handleStockOutLookup(prefillBarcode);
     }
   }
 
+  function renderSalePreview(inventory) {
+    const preview = $("out-preview");
+    preview.classList.remove("hidden");
+    const warnings = (inventory.expiry_warnings || [])
+      .map((warning) => `<div class="alert-line alert-${escapeHtml(warning.level)}">${escapeHtml(warning.message)}</div>`)
+      .join("");
+    const partners = (inventory.partner_availability || []).length
+      ? `<div class="alert-line alert-info">Partner stock: ${inventory.partner_availability
+          .map(
+            (partner) =>
+              `${escapeHtml(partner.facility_name)} (${integer(partner.usable_units)}u, ${partner.distance_km} km)`
+          )
+          .join(" · ")}</div>`
+      : "";
+    preview.innerHTML = `
+      <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;">
+        <div>
+          <span class="cell-title">${escapeHtml(inventory.medicine.name)}</span>
+          <div class="cell-sub">${money(inventory.medicine.unit_rate)} / unit · ${escapeHtml(
+      inventory.medicine.category
+    )}</div>
+        </div>
+        <div class="map-totals">
+          <span>${integer(inventory.usable_units)} usable</span>
+          ${inventory.expired_units > 0 ? `<span>${integer(inventory.expired_units)} expired</span>` : ""}
+        </div>
+      </div>
+      ${warnings}
+      ${partners}`;
+  }
+
   async function handleStockOutLookup(rawCode) {
     if (!rawCode) return;
-    const preview = document.getElementById("out-preview");
-    const receipt = document.getElementById("out-receipt-panel");
     try {
-      const res = await API.lookupBarcode(rawCode, state.facilityId);
+      const inventory = await API.lookupBarcode(rawCode, state.facilityId);
+      const preview = $("out-preview");
       preview.classList.remove("hidden");
-      if (!res.found) {
-        preview.innerHTML = `<div class="alert-line alert-danger">Barcode <code>${escapeHtml(rawCode)}</code> not found in SQLite catalog.</div>`;
-        receipt.innerHTML = `<p class="muted">Register this medicine in Stock In first.</p>`;
+      if (!inventory.found) {
+        preview.innerHTML = `<div class="alert-line alert-danger">Barcode <code>${escapeHtml(
+          rawCode
+        )}</code> is not in the medicine catalogue.</div>`;
+        setPanelContent(
+          "out-receipt-panel",
+          `<div class="alert-line alert-info">Register this medicine in Stock In before dispensing.</div>`
+        );
         return;
       }
-
-      document.getElementById("out-med-select").value = res.barcode;
-      const warningsHtml = (res.expiry_warnings || [])
-        .map((w) => `<div class="alert-line alert-${escapeHtml(w.level)}">${escapeHtml(w.message)}</div>`)
-        .join("");
-
-      const partnerHtml = res.partner_availability.length
-        ? `<div class="alert-line alert-info">Partner Shops with Stock: ${res.partner_availability
-            .map((p) => `${escapeHtml(p.facility_name)} (${p.usable_units}u, ${p.distance_km}km)`)
-            .join(" | ")}</div>`
-        : "";
-
-      preview.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-          <div>
-            <strong>${escapeHtml(res.medicine.name)}</strong>
-            <div class="muted">Rate: $${Number(res.medicine.unit_rate).toFixed(2)} / unit</div>
-          </div>
-          <div>
-            <span class="badge ${res.usable_units > 0 ? "badge-safe" : "badge-danger"}">Usable: ${res.usable_units}u</span>
-            ${res.expired_units > 0 ? `<span class="badge badge-danger">Expired: ${res.expired_units}u</span>` : ""}
-          </div>
-        </div>
-        ${warningsHtml}
-        ${partnerHtml}
-      `;
-      receipt.innerHTML = `<h4>FEFO Deduction Queue (Earliest Expiry First)</h4>` + renderBatchListHtml(res);
-      document.getElementById("out-units").focus();
-    } catch (err) {
-      showToast(err.message, "error");
+      $("out-med-select").value = inventory.barcode;
+      renderSalePreview(inventory);
+      setPanelContent(
+        "out-receipt-panel",
+        `<div class="panel-kicker" style="margin-bottom:8px;">FEFO queue · earliest expiry first</div>${renderBatchListHtml(
+          inventory
+        )}`
+      );
+      $("out-units").focus();
+    } catch (error) {
+      console.error(error);
+      showToast(error.message, "error");
     }
   }
 
-  /* ---------- 5. BARCODE SCANNER HUB ---------- */
+  /* ---------- Scanner hub ---------- */
+
   async function loadScannerPage(prefillBarcode = "") {
     const items = await loadCatalogItems();
-    const chipsEl = document.getElementById("hub-db-chips");
-    chipsEl.innerHTML = `<span class="muted" style="font-size:0.78rem;align-self:center;">Database Medicines:</span>` +
-      items
-        .map(
-          (m) =>
-            `<button type="button" class="chip-btn" data-hub-code="${escapeHtml(m.barcode)}">${escapeHtml(m.name)}</button>`
-        )
-        .join("");
+    const chips = $("hub-db-chips");
+    chips.innerHTML = items
+      .map(
+        (item) =>
+          `<button type="button" class="chip-btn" data-hub-code="${escapeHtml(item.barcode)}">${escapeHtml(
+            item.name
+          )}</button>`
+      )
+      .join("");
 
-    chipsEl.querySelectorAll("[data-hub-code]").forEach((btn) =>
-      btn.addEventListener("click", () => {
-        document.getElementById("hub-barcode").value = btn.dataset.hubCode;
-        handleHubScan(btn.dataset.hubCode);
+    chips.querySelectorAll("[data-hub-code]").forEach((button) =>
+      button.addEventListener("click", () => {
+        $("hub-barcode").value = button.dataset.hubCode;
+        handleHubScan(button.dataset.hubCode);
       })
     );
 
     if (prefillBarcode) {
-      document.getElementById("hub-barcode").value = prefillBarcode;
+      $("hub-barcode").value = prefillBarcode;
       await handleHubScan(prefillBarcode);
     }
   }
 
   async function handleHubScan(rawCode) {
     if (!rawCode) return;
-    const out = document.getElementById("hub-scan-result");
     try {
-      const res = await API.lookupBarcode(rawCode, state.facilityId);
-      if (!res.found) {
-        out.innerHTML = `
-          <div class="alert-line alert-warning">Barcode <code>${escapeHtml(res.barcode)}</code> is not registered yet.</div>
-          <div style="margin-top:12px;">
-            <button class="btn btn-primary btn-sm" id="btn-hub-register">Register via Stock In &rarr;</button>
-          </div>`;
-        document.getElementById("btn-hub-register").addEventListener("click", () =>
-          switchView("stock-in", { barcode: rawCode })
+      const inventory = await API.lookupBarcode(rawCode, state.facilityId);
+      if (!inventory.found) {
+        setPanelContent(
+          "hub-scan-result",
+          `<div class="alert-line alert-warning">Barcode <code>${escapeHtml(
+            inventory.barcode
+          )}</code> is not registered yet.</div>
+           <div style="margin-top:12px;"><button class="btn btn-primary btn-sm" id="btn-hub-register">Register via Stock In</button></div>`
         );
+        $("btn-hub-register")?.addEventListener("click", () => switchView("stock-in", { barcode: rawCode }));
         return;
       }
 
-      const warnings = (res.expiry_warnings || [])
-        .map((w) => `<div class="alert-line alert-${escapeHtml(w.level)}">${escapeHtml(w.message)}</div>`)
+      const warnings = (inventory.expiry_warnings || [])
+        .map((warning) => `<div class="alert-line alert-${escapeHtml(warning.level)}">${escapeHtml(warning.message)}</div>`)
         .join("");
 
-      const partners = res.partner_availability.length
-        ? res.partner_availability
+      const partners = (inventory.partner_availability || []).length
+        ? inventory.partner_availability
             .map(
-              (p) =>
-                `<div class="shop-row"><span><strong>${escapeHtml(p.facility_name)}</strong> (${p.distance_km} km)</span><span><strong>${p.usable_units}u</strong> (exp ${escapeHtml(p.earliest_expiry || "-")})</span></div>`
+              (partner) => `
+            <div class="shop-row">
+              <div>
+                <strong>${escapeHtml(partner.facility_name)}</strong>
+                <div class="shop-meta">${escapeHtml(partner.location || "")} · ${partner.distance_km} km (${partner.transport_hours}h)</div>
+              </div>
+              <div class="shop-qty">${integer(partner.usable_units)}u<div class="shop-meta">exp ${fmtDate(
+                partner.earliest_expiry
+              )}</div></div>
+            </div>`
             )
             .join("")
-        : `<p class="muted">No partner facilities hold stock.</p>`;
+        : `<p class="muted">No partner facility currently holds valid stock.</p>`;
 
-      out.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px;">
+      setPanelContent(
+        "hub-scan-result",
+        `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
           <div>
-            <h3>${escapeHtml(res.medicine.name)}</h3>
-            <div class="muted">${escapeHtml(res.medicine.generic_name)} &bull; ${escapeHtml(res.medicine.category)} &bull; $${Number(res.medicine.unit_rate).toFixed(2)}</div>
+            <span class="cell-title" style="font-size:1rem;">${escapeHtml(inventory.medicine.name)}</span>
+            <div class="cell-sub">${escapeHtml(inventory.medicine.generic_name || "—")} · ${escapeHtml(
+          inventory.medicine.category
+        )} · ${money(inventory.medicine.unit_rate)}</div>
           </div>
-          <div style="display:flex;gap:6px;">
-            <button class="btn btn-primary btn-sm" id="btn-hub-in">+ Stock In</button>
-            <button class="btn btn-accent btn-sm" id="btn-hub-out">Sell (Stock Out)</button>
+          <div class="row-actions">
+            <button class="btn btn-primary btn-sm" id="btn-hub-in">Stock in</button>
+            <button class="btn btn-dark btn-sm" id="btn-hub-out">Dispense</button>
           </div>
         </div>
         ${warnings}
-        ${renderBatchListHtml(res)}
-        <h4 style="margin-top:14px;">Availability in Other Facilities</h4>
-        <div class="shop-list">${partners}</div>
-      `;
+        ${renderBatchListHtml(inventory)}
+        <div class="section-label" style="margin:16px 0 8px;"><h2 style="font-size:0.9rem;">Partner availability</h2><span class="section-line"></span></div>
+        <div class="shop-list">${partners}</div>`
+      );
 
-      document.getElementById("btn-hub-in").addEventListener("click", () =>
-        switchView("stock-in", { barcode: res.barcode })
-      );
-      document.getElementById("btn-hub-out").addEventListener("click", () =>
-        switchView("stock-out", { barcode: res.barcode })
-      );
-    } catch (err) {
-      showToast(err.message, "error");
+      $("btn-hub-in")?.addEventListener("click", () => switchView("stock-in", { barcode: inventory.barcode }));
+      $("btn-hub-out")?.addEventListener("click", () => switchView("stock-out", { barcode: inventory.barcode }));
+    } catch (error) {
+      console.error(error);
+      showToast(error.message, "error");
     }
   }
 
-  /* ---------- 6. EXPIRY TRACKING ---------- */
+  /* ---------- Expiry ---------- */
+
   function renderExpiryTable() {
-    const filter = document.getElementById("expiry-status-filter").value;
-    const rows = state.expiryCache.filter((e) => filter === "all" || e.expiry_status === filter);
-    const tbody = document.getElementById("expiry-tbody");
+    const filter = $("expiry-status-filter").value;
+    const rows = state.expiryCache.filter((item) => filter === "all" || item.expiry_status === filter);
+    const tbody = $("expiry-tbody");
+    $("expiry-count").textContent = `${rows.length} batches`;
 
     if (!rows.length) {
-      tbody.innerHTML = `<tr><td colspan="8" class="muted">No batches match this expiry filter.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" class="table-empty">No batches match this expiry filter.</td></tr>`;
       return;
     }
 
     tbody.innerHTML = rows
       .map(
-        (e) => `
+        (item) => `
       <tr>
-        <td><strong>${escapeHtml(e.medicine_name)}</strong><div class="muted">Batch ${escapeHtml(e.batch_number)} &bull; <code>${escapeHtml(e.barcode)}</code></div></td>
-        <td><strong>${e.quantity}</strong></td>
-        <td>${escapeHtml(e.expiry_date)}</td>
-        <td>${e.days_to_expiry < 0 ? `${Math.abs(e.days_to_expiry)}d ago` : `in ${e.days_to_expiry}d`}</td>
-        <td>$${e.value_at_risk.toFixed(2)}</td>
-        <td>${statusBadge(e.expiry_status)}</td>
-        <td>${escapeHtml(e.recommended_action)}</td>
         <td>
+          <span class="cell-title">${escapeHtml(item.medicine_name)}</span>
+          <div class="cell-sub">Batch ${escapeHtml(item.batch_number)} · <code>${escapeHtml(item.barcode)}</code></div>
+        </td>
+        <td><strong>${integer(item.quantity)}</strong></td>
+        <td>${fmtDate(item.expiry_date)}</td>
+        <td>
+          <div class="expiry-cell">
+            ${daysRing(item.days_to_expiry, item.expiry_status)}
+            <span class="expiry-note">${coverLabel(item.days_to_expiry)}</span>
+          </div>
+        </td>
+        <td>${money(item.value_at_risk)}</td>
+        <td>${statusBadge(item.expiry_status)}</td>
+        <td><span class="small">${escapeHtml(item.recommended_action)}</span></td>
+        <td class="align-right">
           ${
-            e.expiry_status !== "expired"
-              ? `<button class="btn btn-accent btn-sm" data-exp-sell="${escapeHtml(e.barcode)}">FEFO Sell</button>`
-              : `<button class="btn btn-outline btn-sm" data-exp-restock="${escapeHtml(e.barcode)}">Restock</button>`
+            item.expiry_status !== "expired"
+              ? `<button class="btn btn-dark btn-sm" data-exp-sell="${escapeHtml(item.barcode)}">FEFO dispense</button>`
+              : `<button class="btn btn-outline btn-sm" data-exp-restock="${escapeHtml(item.barcode)}">Restock</button>`
           }
         </td>
       </tr>`
       )
       .join("");
 
-    tbody.querySelectorAll("[data-exp-sell]").forEach((b) =>
-      b.addEventListener("click", () => switchView("stock-out", { barcode: b.dataset.expSell }))
+    tbody.querySelectorAll("[data-exp-sell]").forEach((button) =>
+      button.addEventListener("click", () => switchView("stock-out", { barcode: button.dataset.expSell }))
     );
-    tbody.querySelectorAll("[data-exp-restock]").forEach((b) =>
-      b.addEventListener("click", () => switchView("stock-in", { barcode: b.dataset.expRestock }))
+    tbody.querySelectorAll("[data-exp-restock]").forEach((button) =>
+      button.addEventListener("click", () => switchView("stock-in", { barcode: button.dataset.expRestock }))
     );
   }
 
   async function loadExpiryPage() {
-    const data = await API.getExpiryIntelligence(state.facilityId);
-    state.expiryCache = data.items || [];
+    const [expiryData, inventoryData] = await Promise.all([
+      API.getExpiryIntelligence(state.facilityId),
+      API.getInventory(state.facilityId, "", "all"),
+    ]);
+    state.expiryCache = expiryData.items || [];
 
     let expired = 0;
     let critical = 0;
     let warning = 0;
     let value = 0;
-    state.expiryCache.forEach((e) => {
-      value += e.value_at_risk;
-      if (e.expiry_status === "expired") expired += e.quantity;
-      else if (e.expiry_status === "critical") critical += e.quantity;
-      else if (e.expiry_status === "warning") warning += e.quantity;
+    state.expiryCache.forEach((item) => {
+      value += item.value_at_risk;
+      if (item.expiry_status === "expired") expired += item.quantity;
+      else if (item.expiry_status === "critical") critical += item.quantity;
+      else if (item.expiry_status === "warning") warning += item.quantity;
     });
 
-    document.getElementById("exp-kpi-expired").textContent = expired;
-    document.getElementById("exp-kpi-critical").textContent = critical;
-    document.getElementById("exp-kpi-warning").textContent = warning;
-    document.getElementById("exp-kpi-value").textContent = `$${value.toFixed(2)}`;
+    animateValue($("exp-kpi-expired"), expired);
+    animateValue($("exp-kpi-critical"), critical);
+    animateValue($("exp-kpi-warning"), warning);
+    animateValue($("exp-kpi-value"), value, money);
+
+    const buckets = [0, 0, 0, 0, 0];
+    (inventoryData.items || []).forEach((medicine) => {
+      medicine.batches.forEach((batch) => {
+        if (batch.expiry_status === "expired") return;
+        const days = batch.days_to_expiry;
+        if (days <= 30) buckets[0] += batch.quantity;
+        else if (days <= 60) buckets[1] += batch.quantity;
+        else if (days <= 90) buckets[2] += batch.quantity;
+        else if (days <= 180) buckets[3] += batch.quantity;
+        else buckets[4] += batch.quantity;
+      });
+    });
+    Charts.renderExpiryHorizon(
+      ["0–30 days", "31–60 days", "61–90 days", "91–180 days", "180+ days"],
+      buckets
+    );
+
     renderExpiryTable();
   }
 
-  /* ---------- 7. NETWORK REDISTRIBUTION ---------- */
-  async function loadNetworkPage() {
-    const query = document.getElementById("network-search").value;
-    const onlyAvail = document.getElementById("network-only-available").checked;
+  /* ---------- Network ---------- */
 
-    const [netData, recsData, histData, items] = await Promise.all([
-      API.searchNetwork(query, state.facilityId, onlyAvail),
+  async function loadNetworkPage() {
+    const query = $("network-search").value;
+    const onlyAvailable = $("network-only-available").checked;
+
+    const [networkData, recommendations, history, mapData] = await Promise.all([
+      API.searchNetwork(query, state.facilityId, onlyAvailable),
       API.getRedistributionRecommendations(),
       API.getTransferHistory(),
-      loadCatalogItems(),
+      API.searchNetworkMap(),
     ]);
 
-    // Populate manual transfer selects from real DB facilities & medicines
-    const facOpts = state.facilities
-      .map((f) => `<option value="${f.id}">${escapeHtml(f.name)}</option>`)
+    const facilityOptions = state.facilities
+      .map((facility) => `<option value="${facility.id}">${escapeHtml(facility.name)}</option>`)
       .join("");
-    document.getElementById("tr-from").innerHTML = facOpts;
-    document.getElementById("tr-to").innerHTML = facOpts;
+    $("tr-from").innerHTML = facilityOptions;
+    $("tr-to").innerHTML = facilityOptions;
     if (state.facilities.length >= 2) {
-      document.getElementById("tr-from").value = String(state.facilities[1].id);
-      document.getElementById("tr-to").value = String(state.facilityId);
+      const donor = state.facilities.find((facility) => facility.id !== state.facilityId) || state.facilities[0];
+      $("tr-from").value = String(donor.id);
+      $("tr-to").value = String(state.facilityId);
     }
-    document.getElementById("tr-med").innerHTML = items
-      .map((m) => `<option value="${m.medicine_id}">${escapeHtml(m.name)}</option>`)
+    const catalogue = await loadCatalogItems();
+    $("tr-med").innerHTML = catalogue
+      .map((item) => `<option value="${item.medicine_id}">${escapeHtml(item.name)}</option>`)
       .join("");
 
-    // Smart redistribution recommendations table
-    const recs = recsData.items || [];
-    const recsBody = document.getElementById("redistribution-recs-tbody");
-    recsBody.innerHTML = recs.length
-      ? recs
+    renderNetworkMap(mapData, mapData.nodes || []);
+    renderRecommendationTable(recommendations.items || []);
+    renderAvailabilityGrid(networkData.items || []);
+    renderTransferHistory(history.transfers || []);
+  }
+
+  function renderNetworkMap(mapData, nodes) {
+    const svg = $("network-map");
+    if (!svg) return;
+    state.networkMapData = mapData;
+
+    const compact = window.innerWidth <= 720;
+    const width = compact ? 460 : 860;
+    const height = compact ? 540 : 420;
+    const padX = compact ? 72 : 96;
+    const padY = compact ? 92 : 84;
+    const usableNodes = nodes.filter((node) => Number.isFinite(Number(node.lat)) && Number.isFinite(Number(node.lng)));
+    const latValues = usableNodes.map((node) => Number(node.lat));
+    const lngValues = usableNodes.map((node) => Number(node.lng));
+    const minLat = latValues.length ? Math.min(...latValues) : 0;
+    const maxLat = latValues.length ? Math.max(...latValues) : 0;
+    const minLng = lngValues.length ? Math.min(...lngValues) : 0;
+    const maxLng = lngValues.length ? Math.max(...lngValues) : 0;
+    const spanLat = maxLat - minLat;
+    const spanLng = maxLng - minLng;
+
+    const positions = new Map();
+    nodes.forEach((node, index) => {
+      if (Number.isFinite(Number(node.lat)) && Number.isFinite(Number(node.lng))) {
+        const fx = spanLng > 1e-9 ? (Number(node.lng) - minLng) / spanLng : 0.5;
+        const fy = spanLat > 1e-9 ? (maxLat - Number(node.lat)) / spanLat : 0.5;
+        const x = padX + fx * (width - padX * 2);
+        const y = padY + fy * (height - padY * 2);
+        positions.set(node.id, { x, y });
+      } else {
+        const angle = (index / Math.max(1, nodes.length)) * Math.PI * 2;
+        positions.set(node.id, {
+          x: width / 2 + Math.cos(angle) * (width / 3),
+          y: height / 2 + Math.sin(angle) * (height / 3),
+        });
+      }
+    });
+
+    // Collapse per-medicine recommendations into one route per facility pair,
+    // so the map stays readable instead of drawing a bundle of near-identical lines.
+    const routeMap = new Map();
+    (mapData.flows || []).forEach((flow) => {
+      const key = `${flow.from_facility_id}-${flow.to_facility_id}`;
+      const existing = routeMap.get(key);
+      if (existing) {
+        existing.quantity += flow.quantity;
+        existing.medicines.push(flow.medicine_name);
+        existing.urgent = existing.urgent || flow.urgency === "Urgent";
+      } else {
+        routeMap.set(key, {
+          from_facility_id: flow.from_facility_id,
+          to_facility_id: flow.to_facility_id,
+          quantity: flow.quantity,
+          medicines: [flow.medicine_name],
+          urgent: flow.urgency === "Urgent",
+        });
+      }
+    });
+
+    const flows = [...routeMap.values()]
+      .filter((flow) => positions.has(flow.from_facility_id) && positions.has(flow.to_facility_id))
+      .map((flow, index) => {
+        const from = positions.get(flow.from_facility_id);
+        const to = positions.get(flow.to_facility_id);
+        const midX = (from.x + to.x) / 2;
+        const midY = (from.y + to.y) / 2;
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const length = Math.hypot(dx, dy) || 1;
+        const bend = (index % 2 === 0 ? 1 : -1) * Math.min(55, length * 0.2);
+        const controlX = midX + (-dy / length) * bend;
+        const controlY = midY + (dx / length) * bend;
+        return `<path class="map-flow ${flow.urgent ? "is-urgent" : ""}" d="M ${from.x.toFixed(
+          1
+        )} ${from.y.toFixed(1)} Q ${controlX.toFixed(1)} ${controlY.toFixed(1)} ${to.x.toFixed(1)} ${to.y.toFixed(
+          1
+        )}"><title>${escapeHtml(flow.medicines.join(", "))} — ${integer(
+          flow.quantity
+        )}u total${flow.urgent ? " (urgent)" : ""}</title></path>`;
+      })
+      .join("");
+
+    const maxUnits = Math.max(1, ...nodes.map((node) => Number(node.usable_units) || 0));
+    const nodeMarkup = nodes
+      .map((node) => {
+        const position = positions.get(node.id);
+        if (!position) return "";
+        const radius = 18 + Math.round((Number(node.usable_units) / maxUnits) * 12);
+        const isActive = node.id === state.facilityId;
+        const statusClass = node.status === "critical" ? "is-critical" : node.status === "warning" ? "is-warning" : "";
+        const initials = String(node.name)
+          .replace(/[^A-Za-z ]/g, "")
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((word) => word[0])
+          .join("")
+          .toUpperCase();
+        const shortName = String(node.name).replace(/ (Pharmacy|Medical Store|Care Depot|Community Pharmacy)$/, "");
+        return `
+          <g class="map-node ${isActive ? "is-active" : ""}" data-facility-id="${node.id}" transform="translate(${position.x.toFixed(
+          1
+        )},${position.y.toFixed(1)})" tabindex="0" role="button" aria-label="${escapeHtml(node.name)}">
+            <title>${escapeHtml(node.name)} — ${integer(node.usable_units)} usable units, ${node.alert_batches} expiry alerts</title>
+            <circle class="node-halo" r="${radius + 11}"></circle>
+            <circle class="node-core ${statusClass}" r="${radius}"></circle>
+            <text class="node-count" y="4">${initials}</text>
+            <text class="node-label" y="${radius + 22}">${escapeHtml(shortName.slice(0, 22))}</text>
+            <text class="node-sub" y="${radius + 36}">${integer(node.usable_units)}u · ${escapeHtml(
+          node.is_primary ? "primary" : `${node.distance_km} km`
+        )}</text>
+          </g>`;
+      })
+      .join("");
+
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    svg.innerHTML = `${flows}${nodeMarkup}`;
+
+    svg.querySelectorAll(".map-node").forEach((node) => {
+      const select = () => selectFacility(Number(node.dataset.facilityId));
+      node.addEventListener("click", select);
+      node.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          select();
+        }
+      });
+    });
+
+    const totals = mapData.totals || {};
+    $("map-totals").innerHTML = `
+      <span>${totals.facilities || nodes.length} facilities</span>
+      <span>${integer(totals.network_usable_units || 0)} units network-wide</span>
+      <span>${totals.urgent_transfers || 0} urgent moves</span>`;
+
+    const rail = $("map-facility-list");
+    rail.innerHTML = nodes
+      .map(
+        (node) => `
+      <button class="map-fac ${node.id === state.facilityId ? "is-active" : ""}" data-facility-id="${node.id}">
+        <span class="status-dot is-${escapeHtml(node.status)}"></span>
+        <div class="fac-body">
+          <strong>${escapeHtml(node.name)}</strong>
+          <small>${node.active_skus} SKUs · ${node.alert_batches} alerts</small>
+        </div>
+        <span class="fac-units">${integer(node.usable_units)}u</span>
+      </button>`
+      )
+      .join("");
+
+    rail.querySelectorAll("[data-facility-id]").forEach((button) =>
+      button.addEventListener("click", () => selectFacility(Number(button.dataset.facilityId)))
+    );
+  }
+
+  async function selectFacility(facilityId) {
+    if (!state.facilities.some((facility) => facility.id === facilityId)) return;
+    state.facilityId = facilityId;
+    $("facility-select").value = String(facilityId);
+    const facility = state.facilities.find((item) => item.id === facilityId);
+    showToast(`Active facility switched to ${facility.name}.`);
+    await loadNetworkPage();
+    await loadDashboard().catch(() => {});
+  }
+
+  function renderRecommendationTable(recommendations) {
+    const tbody = $("redistribution-recs-tbody");
+    tbody.innerHTML = recommendations.length
+      ? recommendations
           .map(
-            (r) => `
-          <tr>
-            <td><strong>${escapeHtml(r.medicine_name)}</strong></td>
-            <td>${escapeHtml(r.from_facility_name)}</td>
-            <td>${escapeHtml(r.to_facility_name)}</td>
-            <td><strong>${r.recommended_qty}u</strong></td>
-            <td>${r.distance_km} km / ${r.estimated_hours}h</td>
-            <td>
-              <span class="badge badge-${r.urgency === "Urgent" ? "danger" : "warning"}">${escapeHtml(r.urgency)}</span>
-              ${r.saves_near_expiry ? '<span class="badge badge-info">Saves Near-Expiry</span>' : ""}
-              <div class="muted" style="margin-top:4px;">${escapeHtml(r.reason)}</div>
-            </td>
-            <td>
-              <button class="btn btn-primary btn-sm"
-                data-exec-from="${r.from_facility_id}"
-                data-exec-to="${r.to_facility_id}"
-                data-exec-med="${r.medicine_id}"
-                data-exec-qty="${r.recommended_qty}"
-                data-exec-reason="${escapeHtml(r.reason)}">
-                Execute Transfer
-              </button>
-            </td>
-          </tr>`
+            (recommendation) => `
+        <tr>
+          <td><span class="cell-title">${escapeHtml(recommendation.medicine_name)}</span></td>
+          <td>${escapeHtml(recommendation.from_facility_name)}</td>
+          <td>${escapeHtml(recommendation.to_facility_name)}</td>
+          <td><strong>${integer(recommendation.recommended_qty)}u</strong></td>
+          <td>${recommendation.distance_km} km / ${recommendation.estimated_hours}h</td>
+          <td>
+            <span class="badge ${recommendation.urgency === "Urgent" ? "badge-danger" : "badge-warning"}">${escapeHtml(
+              recommendation.urgency
+            )}</span>
+            ${recommendation.saves_near_expiry ? '<span class="badge badge-info">Saves near-expiry</span>' : ""}
+            <div class="cell-sub" style="margin-top:4px;">${escapeHtml(recommendation.reason)}</div>
+          </td>
+          <td class="align-right">
+            <button class="btn btn-primary btn-sm"
+              data-exec-from="${recommendation.from_facility_id}"
+              data-exec-to="${recommendation.to_facility_id}"
+              data-exec-med="${recommendation.medicine_id}"
+              data-exec-qty="${recommendation.recommended_qty}"
+              data-exec-reason="${escapeHtml(recommendation.reason)}">
+              Execute transfer
+            </button>
+          </td>
+        </tr>`
           )
           .join("")
-      : `<tr><td colspan="7" class="muted">No automated redistribution transfers needed right now.</td></tr>`;
+      : `<tr><td colspan="7" class="table-empty">No redistribution is needed right now.</td></tr>`;
 
-    recsBody.querySelectorAll("[data-exec-med]").forEach((btn) =>
-      btn.addEventListener("click", async () => {
+    tbody.querySelectorAll("[data-exec-med]").forEach((button) =>
+      button.addEventListener("click", async () => {
+        button.disabled = true;
         try {
-          const res = await API.executeRedistribution({
-            from_facility_id: Number(btn.dataset.execFrom),
-            to_facility_id: Number(btn.dataset.execTo),
-            medicine_id: Number(btn.dataset.execMed),
-            quantity: Number(btn.dataset.execQty),
-            reason: btn.dataset.execReason,
+          const result = await API.executeRedistribution({
+            from_facility_id: Number(button.dataset.execFrom),
+            to_facility_id: Number(button.dataset.execTo),
+            medicine_id: Number(button.dataset.execMed),
+            quantity: Number(button.dataset.execQty),
+            reason: button.dataset.execReason,
           });
-          showToast(res.message);
+          showToast(result.message, "success");
+          if (result.warning) showToast(result.warning, "warn");
+          await loadFacilities();
           await loadNetworkPage();
-        } catch (err) {
-          showToast(err.message, "error");
+        } catch (error) {
+          console.error(error);
+          showToast(error.message, "error");
+        } finally {
+          button.disabled = false;
         }
       })
     );
+  }
 
-    // Cross-facility availability grid
-    const grid = document.getElementById("network-results");
-    grid.innerHTML = netData.items.length
-      ? netData.items
-          .map((med) => {
-            const currentShop = med.shops.find((s) => s.is_current_shop);
-            const currentQty = currentShop ? currentShop.usable_units : 0;
+  function renderAvailabilityGrid(items) {
+    const grid = $("network-results");
+    grid.innerHTML = items.length
+      ? items
+          .map((medicine) => {
+            const current = medicine.shops.find((shop) => shop.is_current_shop);
+            const currentQty = current ? current.usable_units : 0;
             return `
-            <div class="card">
+            <article class="card">
               <div class="card-head">
                 <div>
-                  <h3>${escapeHtml(med.name)}</h3>
-                  <div class="muted">${escapeHtml(med.category)} &bull; $${med.unit_rate.toFixed(2)} &bull; <code>${escapeHtml(med.barcode)}</code></div>
+                  <h3>${escapeHtml(medicine.name)}</h3>
+                  <div class="cell-sub">${escapeHtml(medicine.category)} · ${money(medicine.unit_rate)} · <code>${escapeHtml(
+              medicine.barcode
+            )}</code></div>
                 </div>
-                <span class="badge badge-info">Network: ${med.total_network_usable}u</span>
+                <span class="badge badge-info">${integer(medicine.total_network_usable)}u network</span>
               </div>
               <div class="shop-list">
-                ${med.shops
-                  .map((s) => {
-                    const canRequest = !s.is_current_shop && s.usable_units > 0;
-                    const transferQty = Math.min(10, s.usable_units);
+                ${medicine.shops
+                  .map((shop) => {
+                    const canRequest = !shop.is_current_shop && shop.usable_units > 0;
+                    const transferQty = Math.min(10, shop.usable_units);
                     return `
-                    <div class="shop-row ${s.is_current_shop ? "is-current" : ""}">
+                    <div class="shop-row ${shop.is_current_shop ? "is-current" : ""}">
                       <div>
-                        <strong>${escapeHtml(s.facility_name)}</strong> ${s.is_current_shop ? '<span class="badge badge-safe">Active</span>' : ""}
-                        <div class="muted">${escapeHtml(s.location)} &bull; ${s.distance_km} km (${s.transport_hours}h)</div>
-                        <div class="muted">${s.earliest_expiry ? `Earliest exp: ${escapeHtml(s.earliest_expiry)} (${s.days_to_expiry}d)` : "Out of stock"}</div>
+                        <strong>${escapeHtml(shop.facility_name)}</strong>
+                        ${shop.is_current_shop ? '<span class="badge badge-safe">Active</span>' : ""}
+                        <div class="shop-meta">${escapeHtml(shop.location)} · ${shop.distance_km} km (${shop.transport_hours}h)</div>
+                        <div class="shop-meta">${
+                          shop.earliest_expiry
+                            ? `Earliest expiry ${fmtDate(shop.earliest_expiry)} · ${coverLabel(shop.days_to_expiry)}`
+                            : "Out of stock"
+                        }</div>
                       </div>
-                      <div style="text-align:right;">
-                        <div><strong>${s.usable_units}</strong> units</div>
+                      <div class="shop-qty">
+                        ${integer(shop.usable_units)}u
                         ${
                           canRequest
-                            ? `<button class="btn btn-primary btn-sm" style="margin-top:4px;"
-                                 data-req-med="${med.medicine_id}"
-                                 data-req-from="${s.facility_id}"
+                            ? `<button class="btn btn-outline btn-sm" style="margin-top:4px;"
+                                 data-req-med="${medicine.medicine_id}"
+                                 data-req-from="${shop.facility_id}"
                                  data-req-qty="${transferQty}">
-                                 Get ${transferQty}u${currentQty <= 10 ? " (Urgent)" : ""}
+                                 Request ${transferQty}u${currentQty <= 10 ? " · urgent" : ""}
                                </button>`
                             : ""
                         }
@@ -631,359 +1201,478 @@
                   })
                   .join("")}
               </div>
-            </div>`;
+            </article>`;
           })
           .join("")
-      : `<div class="card muted">No medicines match this network search.</div>`;
+      : `<div class="card"><p class="muted">No medicines match this network search.</p></div>`;
 
-    grid.querySelectorAll("[data-req-med]").forEach((btn) =>
-      btn.addEventListener("click", async () => {
+    grid.querySelectorAll("[data-req-med]").forEach((button) =>
+      button.addEventListener("click", async () => {
+        button.disabled = true;
         try {
-          const res = await API.executeRedistribution({
-            from_facility_id: Number(btn.dataset.reqFrom),
+          const result = await API.executeRedistribution({
+            from_facility_id: Number(button.dataset.reqFrom),
             to_facility_id: state.facilityId,
-            medicine_id: Number(btn.dataset.reqMed),
-            quantity: Number(btn.dataset.reqQty),
-            reason: "Requested from Facility Network",
+            medicine_id: Number(button.dataset.reqMed),
+            quantity: Number(button.dataset.reqQty),
+            reason: "Requested from facility network",
           });
-          showToast(res.message);
+          showToast(result.message, "success");
+          await loadFacilities();
           await loadNetworkPage();
-        } catch (err) {
-          showToast(err.message, "error");
+        } catch (error) {
+          console.error(error);
+          showToast(error.message, "error");
+        } finally {
+          button.disabled = false;
         }
       })
     );
-
-    const transfers = histData.transfers || [];
-    document.getElementById("transfer-history-tbody").innerHTML = transfers.length
-      ? transfers
-          .map(
-            (t) => `
-          <tr>
-            <td>${escapeHtml(t.created_at.replace("T", " "))}</td>
-            <td><strong>${escapeHtml(t.medicine_name)}</strong></td>
-            <td>${escapeHtml(t.from_facility_name)}</td>
-            <td>${escapeHtml(t.to_facility_name)}</td>
-            <td><strong>${t.quantity}</strong></td>
-            <td>${escapeHtml(t.reason)}</td>
-          </tr>`
-          )
-          .join("")
-      : `<tr><td colspan="6" class="muted">No redistribution transfers executed yet.</td></tr>`;
   }
 
-  /* ---------- 8. PROCUREMENT ---------- */
-  async function loadProcurementPage() {
-    const summary = await API.getIntelligenceSummary(state.facilityId);
-    const proc = summary.procurement;
-    const orders = summary.procurement_orders || [];
-
-    document.getElementById("proc-budget-badge").textContent =
-      `Est. Budget: $${proc.total_estimated_budget.toFixed(2)}`;
-
-    const buyBody = document.getElementById("proc-buy-tbody");
-    buyBody.innerHTML = proc.buy_recommendations.length
-      ? proc.buy_recommendations
+  function renderTransferHistory(transfers) {
+    $("transfer-history-tbody").innerHTML = transfers.length
+      ? transfers
           .map(
-            (p) => `
-          <tr>
-            <td><strong>${escapeHtml(p.medicine_name)}</strong><div class="muted">${escapeHtml(p.demand_tier)}</div></td>
-            <td>${p.usable_units}u (${p.days_remaining}d)</td>
-            <td>${p.daily_burn}/day</td>
-            <td>${p.lead_time_days}d</td>
-            <td><strong>${p.suggested_order_qty}u</strong></td>
-            <td>$${p.estimated_cost.toFixed(2)}</td>
-            <td><span class="badge badge-${p.priority === "Immediate Order" ? "danger" : "warning"}">${escapeHtml(p.priority)}</span></td>
-            <td>
-              <button class="btn btn-primary btn-sm" data-order-med="${p.medicine_id}" data-order-qty="${p.suggested_order_qty}">
-                Approve Order
-              </button>
-            </td>
-          </tr>`
+            (transfer) => `
+        <tr>
+          <td><span class="small">${escapeHtml(String(transfer.created_at).replace("T", " "))}</span></td>
+          <td><strong>${escapeHtml(transfer.medicine_name)}</strong></td>
+          <td>${escapeHtml(transfer.from_facility_name)}</td>
+          <td>${escapeHtml(transfer.to_facility_name)}</td>
+          <td><strong>${integer(transfer.quantity)}</strong></td>
+          <td><span class="small">${escapeHtml(transfer.reason)}</span></td>
+        </tr>`
           )
           .join("")
-      : `<tr><td colspan="8" class="muted">No immediate purchase orders required.</td></tr>`;
+      : `<tr><td colspan="6" class="table-empty">No redistribution transfers executed yet.</td></tr>`;
+  }
 
-    buyBody.querySelectorAll("[data-order-med]").forEach((btn) =>
-      btn.addEventListener("click", async () => {
+  /* ---------- Procurement ---------- */
+
+  async function loadProcurementPage() {
+    const summary = await API.getIntelligenceSummary(state.facilityId);
+    const procurement = summary.procurement;
+    const orders = summary.procurement_orders || [];
+    const buys = procurement.buy_recommendations || [];
+    const least = procurement.least_bought_advisories || [];
+
+    $("proc-budget-badge").textContent = `Est. budget: ${money(procurement.total_estimated_budget)}`;
+    $("proc-count").textContent = integer(buys.length);
+    $("proc-immediate").textContent = integer(
+      buys.filter((item) => item.priority === "Immediate Order").length
+    );
+    $("proc-planned").textContent = integer(
+      buys.filter((item) => item.priority !== "Immediate Order").length
+    );
+    $("proc-least").textContent = integer(least.length);
+
+    const buyBody = $("proc-buy-tbody");
+    buyBody.innerHTML = buys.length
+      ? buys
+          .map((item) => {
+            const coverDays = Math.min(item.days_remaining >= 999 ? 365 : item.days_remaining, 60);
+            const pct = Math.max(4, Math.round((coverDays / 60) * 100));
+            const isCritical = item.priority === "Immediate Order";
+            return `
+          <tr>
+            <td>
+              <span class="cell-title">${escapeHtml(item.medicine_name)}</span>
+              <div class="cell-sub">${escapeHtml(item.demand_tier)} · reorder point ${integer(item.reorder_point)}u</div>
+            </td>
+            <td>
+              <div class="stock-cell">
+                <div class="stock-line"><strong>${integer(item.usable_units)}</strong><span>u · target ${integer(
+              item.target_stock_units
+            )}</span></div>
+                <div class="stock-meter ${item.usable_units <= item.reorder_point ? "is-low" : ""}"><span style="width:${pct}%"></span></div>
+                <span class="meter-caption">${coverLabel(item.days_remaining)} of cover</span>
+              </div>
+            </td>
+            <td>${item.daily_burn}/day</td>
+            <td>${item.lead_time_days}d</td>
+            <td><strong>${integer(item.suggested_order_qty)}u</strong></td>
+            <td>${money(item.estimated_cost)}</td>
+            <td><span class="badge ${isCritical ? "badge-danger" : "badge-warning"}">${escapeHtml(item.priority)}</span></td>
+            <td class="align-right">
+              <button class="btn btn-primary btn-sm" data-order-med="${item.medicine_id}" data-order-qty="${
+              item.suggested_order_qty
+            }">Approve order</button>
+            </td>
+          </tr>`;
+          })
+          .join("")
+      : `<tr><td colspan="8" class="table-empty">No purchase orders are required right now.</td></tr>`;
+
+    buyBody.querySelectorAll("[data-order-med]").forEach((button) =>
+      button.addEventListener("click", async () => {
+        button.disabled = true;
         try {
           await API.createProcurement({
             facility_id: state.facilityId,
-            medicine_id: Number(btn.dataset.orderMed),
-            suggested_qty: Number(btn.dataset.orderQty),
+            medicine_id: Number(button.dataset.orderMed),
+            suggested_qty: Number(button.dataset.orderQty),
           });
-          showToast(`Purchase order for ${btn.dataset.orderQty} units saved to SQLite.`);
+          showToast(`Purchase order for ${button.dataset.orderQty} units saved.`, "success");
           await loadProcurementPage();
-        } catch (err) {
-          showToast(err.message, "error");
+        } catch (error) {
+          console.error(error);
+          showToast(error.message, "error");
+          button.disabled = false;
         }
       })
     );
 
-    document.getElementById("proc-least-tbody").innerHTML = proc.least_bought_advisories.length
-      ? proc.least_bought_advisories
+    $("proc-least-tbody").innerHTML = least.length
+      ? least
           .map(
-            (lb) => `
-          <tr>
-            <td><strong>${escapeHtml(lb.medicine_name)}</strong></td>
-            <td>${lb.sold_30d}</td>
-            <td>${lb.usable_units}</td>
-            <td>${lb.days_remaining >= 999 ? "999+" : lb.days_remaining}d</td>
-            <td>${escapeHtml(lb.advice)}</td>
-          </tr>`
+            (item) => `
+        <tr>
+          <td><span class="cell-title">${escapeHtml(item.medicine_name)}</span></td>
+          <td>${integer(item.sold_30d)}</td>
+          <td>${integer(item.usable_units)}u</td>
+          <td>${coverLabel(item.days_remaining)}</td>
+          <td><span class="small">${escapeHtml(item.advice)}</span></td>
+        </tr>`
           )
           .join("")
-      : `<tr><td colspan="5" class="muted">No overstocked slow-movers detected.</td></tr>`;
+      : `<tr><td colspan="5" class="table-empty">No overstocked slow movers detected.</td></tr>`;
 
-    document.getElementById("proc-orders-tbody").innerHTML = orders.length
+    $("proc-orders-tbody").innerHTML = orders.length
       ? orders
           .map(
-            (o) => `
-          <tr>
-            <td>${escapeHtml(o.created_at.replace("T", " "))}</td>
-            <td><strong>${escapeHtml(o.medicine_name)}</strong></td>
-            <td>${o.suggested_qty}u</td>
-            <td>$${Number(o.estimated_cost).toFixed(2)}</td>
-            <td><span class="badge badge-safe">${escapeHtml(o.status)}</span></td>
-          </tr>`
+            (order) => `
+        <tr>
+          <td><span class="small">${escapeHtml(String(order.created_at).replace("T", " "))}</span></td>
+          <td><strong>${escapeHtml(order.medicine_name)}</strong></td>
+          <td>${integer(order.suggested_qty)}u</td>
+          <td>${money(order.estimated_cost)}</td>
+          <td><span class="badge badge-safe">${escapeHtml(order.status)}</span></td>
+        </tr>`
           )
           .join("")
-      : `<tr><td colspan="5" class="muted">No purchase orders placed yet.</td></tr>`;
+      : `<tr><td colspan="5" class="table-empty">No purchase orders placed yet.</td></tr>`;
   }
 
-  /* ---------- 9. INTELLIGENCE ---------- */
+  /* ---------- Intelligence ---------- */
+
   async function loadIntelligencePage() {
-    const [stockoutRes, decisionsRes] = await Promise.all([
+    const [stockoutResponse, decisionsResponse] = await Promise.all([
       API.getStockoutPredictions(state.facilityId),
       API.getDecisionIntelligence(state.facilityId),
     ]);
-    const stockoutItems = stockoutRes.items || [];
-    const decisions = decisionsRes.items || [];
+    const stockoutItems = stockoutResponse.items || [];
+    const decisions = decisionsResponse.items || [];
 
     Charts.renderIntelligenceCharts(stockoutItems);
 
-    document.getElementById("intel-stockout-tbody").innerHTML = stockoutItems
-      .map(
-        (s) => `
-      <tr>
-        <td><strong>${escapeHtml(s.medicine_name)}</strong><div class="muted">Lead time: ${s.lead_time_days}d</div></td>
-        <td>${s.usable_units} <span class="muted">(min ${s.min_stock_level})</span></td>
-        <td>${s.daily_burn}/day <span class="muted">(${s.sold_30d}/30d)</span></td>
-        <td>${escapeHtml(s.demand_tier)}</td>
-        <td><strong>${s.days_remaining >= 999 ? "999+" : s.days_remaining}d</strong></td>
-        <td>${escapeHtml(s.predicted_stockout_date || "Stable")}</td>
-        <td>${statusBadge(s.stockout_risk)}</td>
-        <td>${
-          s.partner_backups.length
-            ? s.partner_backups
-                .map((p) => `${escapeHtml(p.facility_name)} (${p.usable_units}u, ${p.distance_km}km)`)
-                .join("<br>")
-            : '<span class="muted">None</span>'
-        }</td>
-      </tr>`
-      )
-      .join("");
+    const counts = { critical: 0, warning: 0, watch: 0, healthy: 0 };
+    stockoutItems.forEach((item) => {
+      if (counts[item.stockout_risk] !== undefined) counts[item.stockout_risk] += 1;
+    });
+    $("intel-risk-chips").innerHTML = `
+      <span class="risk-chip is-critical"><i></i>${counts.critical} critical</span>
+      <span class="risk-chip is-warning"><i></i>${counts.warning} warning</span>
+      <span class="risk-chip is-watch"><i></i>${counts.watch} watch</span>
+      <span class="risk-chip is-healthy"><i></i>${counts.healthy} healthy</span>`;
+
+    const tbody = $("intel-stockout-tbody");
+    tbody.innerHTML = stockoutItems.length
+      ? stockoutItems
+          .map(
+            (item) => `
+        <tr>
+          <td>
+            <span class="cell-title">${escapeHtml(item.medicine_name)}</span>
+            <div class="cell-sub">${escapeHtml(item.category)} · lead time ${item.lead_time_days}d</div>
+          </td>
+          <td>${integer(item.usable_units)} <span class="muted">(min ${integer(item.min_stock_level)})</span></td>
+          <td>${item.daily_burn}/day <span class="muted">(${integer(item.sold_30d)}/30d)</span></td>
+          <td><span class="badge badge-neutral">${escapeHtml(item.demand_tier)}</span></td>
+          <td>
+            <strong>${coverLabel(item.days_remaining)}</strong>
+            <div class="risk-meter"><span style="width:${item.risk_score}%"></span></div>
+            <span class="meter-caption">risk score ${item.risk_score}/100</span>
+          </td>
+          <td>${item.predicted_stockout_date ? fmtDate(item.predicted_stockout_date) : "Stable"}</td>
+          <td>${statusBadge(item.stockout_risk)}<div class="cell-sub">${escapeHtml(item.risk_reason)}</div></td>
+          <td>
+            ${
+              item.partner_backups.length
+                ? item.partner_backups
+                    .slice(0, 3)
+                    .map(
+                      (partner) =>
+                        `<div class="small">${escapeHtml(partner.facility_name)} · ${integer(
+                          partner.usable_units
+                        )}u · ${partner.distance_km} km</div>`
+                    )
+                    .join("")
+                : `<span class="muted">No surplus partner</span>`
+            }
+          </td>
+        </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="8" class="table-empty">No stockout forecast available.</td></tr>`;
 
     renderDecisionCards("intel-decisions-stack", decisions);
   }
 
-  /* ---------- GLOBAL EVENTS ---------- */
+  /* ---------- Events ---------- */
+
   function bindEvents() {
-    document.getElementById("btn-mobile-menu").addEventListener("click", () => toggleMobileSidebar(true));
-    document.getElementById("btn-close-sidebar").addEventListener("click", () => toggleMobileSidebar(false));
-    document.getElementById("sidebar-backdrop").addEventListener("click", () => toggleMobileSidebar(false));
+    $("btn-mobile-menu").addEventListener("click", () => toggleMobileSidebar(true));
+    $("btn-close-sidebar").addEventListener("click", () => toggleMobileSidebar(false));
+    $("sidebar-backdrop").addEventListener("click", () => toggleMobileSidebar(false));
 
-    document.querySelectorAll(".nav-item").forEach((btn) =>
-      btn.addEventListener("click", () => switchView(btn.dataset.view))
+    document.querySelectorAll(".nav-item").forEach((button) =>
+      button.addEventListener("click", () => switchView(button.dataset.view))
     );
-    document.querySelectorAll("[data-goto]").forEach((btn) =>
-      btn.addEventListener("click", () => switchView(btn.dataset.goto))
+    document.querySelectorAll("[data-goto]").forEach((button) =>
+      button.addEventListener("click", () => switchView(button.dataset.goto))
     );
 
-    document.getElementById("facility-select").addEventListener("change", (e) => {
-      state.facilityId = Number(e.target.value);
+    $("facility-select").addEventListener("change", (event) => {
+      state.facilityId = Number(event.target.value);
       refreshActiveView();
     });
 
-    document.getElementById("btn-refresh-dashboard").addEventListener("click", () => loadDashboard());
-    document.getElementById("inventory-search").addEventListener("input", () => loadInventory());
-    document.getElementById("inventory-filter").addEventListener("change", () => loadInventory());
-    document.getElementById("expiry-status-filter").addEventListener("change", () => renderExpiryTable());
+    // The map projection has a compact portrait variant; redraw on breakpoint changes.
+    const rerenderMap = debounce(() => {
+      if (state.networkMapData) {
+        renderNetworkMap(state.networkMapData, state.networkMapData.nodes || []);
+      }
+    }, 220);
+    window.addEventListener("resize", rerenderMap);
 
-    document.getElementById("network-search").addEventListener("input", () => loadNetworkPage());
-    document.getElementById("network-only-available").addEventListener("change", () => loadNetworkPage());
-
-    document.getElementById("btn-add-facility").addEventListener("click", () => {
-      document.getElementById("add-facility-panel").classList.toggle("hidden");
+    $("btn-refresh-dashboard").addEventListener("click", () => {
+      loadDashboard().catch((error) => showToast(error.message, "error"));
     });
 
-    document.getElementById("form-add-facility").addEventListener("submit", async (e) => {
-      e.preventDefault();
+    const debouncedInventory = debounce(() => loadInventory(), 250);
+    $("inventory-search").addEventListener("input", debouncedInventory);
+    $("inventory-filter").addEventListener("change", () => loadInventory());
+    $("expiry-status-filter").addEventListener("change", renderExpiryTable);
+
+    const debouncedNetwork = debounce(() => loadNetworkPage(), 280);
+    $("network-search").addEventListener("input", debouncedNetwork);
+    $("network-only-available").addEventListener("change", () => loadNetworkPage());
+
+    $("btn-add-facility").addEventListener("click", () => {
+      $("add-facility-panel").classList.toggle("hidden");
+    });
+
+    $("form-add-facility").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = event.submitter;
+      if (submit) submit.disabled = true;
       try {
         await API.createFacility({
-          name: document.getElementById("fac-name").value,
-          location: document.getElementById("fac-location").value,
-          distance_km: Number(document.getElementById("fac-distance").value),
-          transport_hours: Number(document.getElementById("fac-hours").value),
-          contact: document.getElementById("fac-contact").value,
+          name: $("fac-name").value.trim(),
+          location: $("fac-location").value.trim(),
+          distance_km: Number($("fac-distance").value),
+          transport_hours: Number($("fac-hours").value),
+          contact: $("fac-contact").value.trim(),
         });
-        e.target.reset();
-        document.getElementById("add-facility-panel").classList.add("hidden");
+        event.target.reset();
+        $("add-facility-panel").classList.add("hidden");
         await loadFacilities();
         await loadNetworkPage();
-        showToast("Partner facility registered in database.");
-      } catch (err) {
-        showToast(err.message, "error");
+        showToast("Partner facility registered.", "success");
+      } catch (error) {
+        console.error(error);
+        showToast(error.message, "error");
+      } finally {
+        if (submit) submit.disabled = false;
       }
     });
 
-    document.getElementById("form-manual-transfer").addEventListener("submit", async (e) => {
-      e.preventDefault();
+    $("form-manual-transfer").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = event.submitter;
+      if (submit) submit.disabled = true;
       try {
-        const res = await API.executeRedistribution({
-          from_facility_id: Number(document.getElementById("tr-from").value),
-          to_facility_id: Number(document.getElementById("tr-to").value),
-          medicine_id: Number(document.getElementById("tr-med").value),
-          quantity: Number(document.getElementById("tr-qty").value),
-          reason: document.getElementById("tr-reason").value.trim() || "Manual transfer",
+        const result = await API.executeRedistribution({
+          from_facility_id: Number($("tr-from").value),
+          to_facility_id: Number($("tr-to").value),
+          medicine_id: Number($("tr-med").value),
+          quantity: Number($("tr-qty").value),
+          reason: $("tr-reason").value.trim() || "Manual transfer",
         });
-        showToast(res.message);
+        showToast(result.message, "success");
+        if (result.warning) showToast(result.warning, "warn");
+        await loadFacilities();
         await loadNetworkPage();
-      } catch (err) {
-        showToast(err.message, "error");
+      } catch (error) {
+        console.error(error);
+        showToast(error.message, "error");
+      } finally {
+        if (submit) submit.disabled = false;
       }
     });
 
-    // Stock In bindings
-    const inBarcode = document.getElementById("in-barcode");
-    Scanner.bindBarcodeInput(inBarcode, handleStockInLookup);
-    document.getElementById("btn-lookup-in").addEventListener("click", () => handleStockInLookup(inBarcode.value.trim()));
-    document.getElementById("in-med-select").addEventListener("change", (e) => {
-      if (e.target.value) {
-        inBarcode.value = e.target.value;
-        handleStockInLookup(e.target.value);
-      }
+    /* Stock in */
+    const barcodeIn = $("in-barcode");
+    Scanner.bindBarcodeInput(barcodeIn, handleStockInLookup);
+    $("btn-lookup-in").addEventListener("click", () => handleStockInLookup(barcodeIn.value.trim()));
+    $("in-med-select").addEventListener("change", (event) => {
+      if (!event.target.value) return;
+      barcodeIn.value = event.target.value;
+      handleStockInLookup(event.target.value);
     });
-    document.getElementById("btn-cam-in").addEventListener("click", () =>
+    $("btn-cam-in").addEventListener("click", () =>
       Scanner.toggleCamera(
         "reader-in",
         (code) => {
-          inBarcode.value = code;
+          barcodeIn.value = code;
           handleStockInLookup(code);
         },
-        (msg) => showToast(msg, "warn")
+        (message) => showToast(message, "warn")
       )
     );
-    document.getElementById("btn-reset-in-form").addEventListener("click", () => {
-      document.getElementById("in-lookup-info").classList.add("hidden");
+    $("btn-reset-in-form").addEventListener("click", () => {
+      // The barcode field and catalogue select sit outside the form element.
+      barcodeIn.value = "";
+      $("in-med-select").value = "";
+      $("in-lookup-info").classList.add("hidden");
+      setPanelContent(
+        "in-result-panel",
+        `<div class="empty-state"><svg class="icon"><use href="#i-box"></use></svg><p>Scan or select a medicine to inspect current batches, or save a stock-in to see the refreshed queue.</p></div>`
+      );
     });
-    document.getElementById("form-stock-in").addEventListener("submit", async (e) => {
-      e.preventDefault();
+    $("form-stock-in").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = event.submitter;
+      if (submit) submit.disabled = true;
       try {
-        const res = await API.stockIn({
+        const result = await API.stockIn({
           facility_id: state.facilityId,
-          barcode: inBarcode.value.trim(),
-          name: document.getElementById("in-name").value.trim(),
-          generic_name: document.getElementById("in-generic").value.trim(),
-          category: document.getElementById("in-category").value.trim(),
-          rate: Number(document.getElementById("in-rate").value),
-          expiry_date: document.getElementById("in-expiry").value,
-          units: Number(document.getElementById("in-units").value),
-          batch_number: document.getElementById("in-batch").value.trim(),
-          min_stock_level: Number(document.getElementById("in-min-stock").value || 25),
+          barcode: barcodeIn.value.trim(),
+          name: $("in-name").value.trim(),
+          generic_name: $("in-generic").value.trim(),
+          category: $("in-category").value.trim() || "General",
+          rate: Number($("in-rate").value),
+          expiry_date: $("in-expiry").value,
+          units: Number($("in-units").value),
+          batch_number: $("in-batch").value.trim(),
+          min_stock_level: Number($("in-min-stock").value || 25),
         });
-        showToast(res.message);
-        document.getElementById("in-result-panel").innerHTML =
-          `<div class="alert-line alert-safe">${escapeHtml(res.message)}</div>` +
-          renderBatchListHtml(res.inventory);
-        document.getElementById("in-units").value = "";
-        document.getElementById("in-batch").value = "";
+        showToast(result.message, "success");
+        (result.warnings || []).forEach((warning) => showToast(warning, "warn"));
+        $("in-units").value = "";
+        $("in-batch").value = "";
+        await loadFacilities();
         await loadStockInPage();
-      } catch (err) {
-        showToast(err.message, "error");
+        setPanelContent(
+          "in-result-panel",
+          `<div class="alert-line alert-safe">${escapeHtml(result.message)}</div>${renderBatchListHtml(
+            result.inventory
+          )}`
+        );
+      } catch (error) {
+        console.error(error);
+        showToast(error.message, "error");
+      } finally {
+        if (submit) submit.disabled = false;
       }
     });
 
-    // Stock Out bindings
-    const outBarcode = document.getElementById("out-barcode");
-    Scanner.bindBarcodeInput(outBarcode, handleStockOutLookup);
-    document.getElementById("btn-lookup-out").addEventListener("click", () => handleStockOutLookup(outBarcode.value.trim()));
-    document.getElementById("out-med-select").addEventListener("change", (e) => {
-      if (e.target.value) {
-        outBarcode.value = e.target.value;
-        handleStockOutLookup(e.target.value);
-      }
+    /* Stock out */
+    const barcodeOut = $("out-barcode");
+    Scanner.bindBarcodeInput(barcodeOut, handleStockOutLookup);
+    $("btn-lookup-out").addEventListener("click", () => handleStockOutLookup(barcodeOut.value.trim()));
+    $("out-med-select").addEventListener("change", (event) => {
+      if (!event.target.value) return;
+      barcodeOut.value = event.target.value;
+      handleStockOutLookup(event.target.value);
     });
-    document.getElementById("btn-cam-out").addEventListener("click", () =>
+    $("btn-cam-out").addEventListener("click", () =>
       Scanner.toggleCamera(
         "reader-out",
         (code) => {
-          outBarcode.value = code;
+          barcodeOut.value = code;
           handleStockOutLookup(code);
         },
-        (msg) => showToast(msg, "warn")
+        (message) => showToast(message, "warn")
       )
     );
-    document.getElementById("form-stock-out").addEventListener("submit", async (e) => {
-      e.preventDefault();
+    $("form-stock-out").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = event.submitter;
+      if (submit) submit.disabled = true;
       try {
-        const res = await API.stockOut({
+        const result = await API.stockOut({
           facility_id: state.facilityId,
-          barcode: outBarcode.value.trim(),
-          units: Number(document.getElementById("out-units").value),
-          notes: document.getElementById("out-notes").value.trim(),
+          barcode: barcodeOut.value.trim(),
+          units: Number($("out-units").value),
+          notes: $("out-notes").value.trim() || "Customer dispensing",
         });
-        showToast(res.message);
-        (res.expiry_warnings || []).forEach((w) => showToast(w, "warn"));
-        if (res.low_stock_alert) showToast(res.low_stock_alert, "warn");
+        showToast(result.message, "success");
+        (result.expiry_warnings || []).forEach((warning) => showToast(warning, "warn"));
+        if (result.low_stock_alert) showToast(result.low_stock_alert, "warn");
 
-        const batchSummary = (res.deducted_batches || [])
-          .map((b) => `<li>Batch <strong>${escapeHtml(b.batch_number)}</strong>: -${b.deducted}u (exp ${escapeHtml(b.expiry_date)}, ${b.days_to_expiry}d left)</li>`)
+        const batches = (result.deducted_batches || [])
+          .map(
+            (batch) =>
+              `<div class="evidence-item" style="display:block;">Batch ${escapeHtml(batch.batch_number)}: −${
+                batch.deducted
+              }u · expiry ${fmtDate(batch.expiry_date)} · ${coverLabel(batch.days_to_expiry)}</div>`
+          )
           .join("");
-        const warnHtml = (res.expiry_warnings || [])
-          .map((w) => `<div class="alert-line alert-warning">${escapeHtml(w)}</div>`)
+        const warnings = (result.expiry_warnings || [])
+          .map((warning) => `<div class="alert-line alert-warning">${escapeHtml(warning)}</div>`)
           .join("");
-        const lowHtml = res.low_stock_alert
-          ? `<div class="alert-line alert-danger">${escapeHtml(res.low_stock_alert)}</div>`
+        const low = result.low_stock_alert
+          ? `<div class="alert-line alert-danger">${escapeHtml(result.low_stock_alert)}</div>`
           : "";
 
-        document.getElementById("out-receipt-panel").innerHTML = `
-          <div class="alert-line alert-safe">${escapeHtml(res.message)}</div>
-          ${warnHtml}${lowHtml}
-          <h4 style="margin-top:10px;">FEFO Batches Deducted</h4>
-          <ul>${batchSummary}</ul>
-          ${renderBatchListHtml(res.inventory)}
-        `;
-        await handleStockOutLookup(outBarcode.value.trim());
+        await loadFacilities();
         await loadStockOutPage();
-      } catch (err) {
-        showToast(err.message, "error");
+        renderSalePreview(result.inventory);
+        setPanelContent(
+          "out-receipt-panel",
+          `<div class="alert-line alert-safe">${escapeHtml(result.message)}</div>
+           ${warnings}${low}
+           <div class="panel-kicker" style="margin:12px 0 6px;">FEFO batches deducted</div>
+           <div class="evidence-grid">${batches}</div>
+           <div class="panel-kicker" style="margin:14px 0 6px;">Remaining batch queue</div>
+           ${renderBatchListHtml(result.inventory)}`
+        );
+      } catch (error) {
+        console.error(error);
+        showToast(error.message, "error");
+      } finally {
+        if (submit) submit.disabled = false;
       }
     });
 
-    // Barcode Scanner Hub bindings
-    const hubBarcode = document.getElementById("hub-barcode");
-    Scanner.bindBarcodeInput(hubBarcode, handleHubScan);
-    document.getElementById("btn-hub-lookup").addEventListener("click", () => handleHubScan(hubBarcode.value.trim()));
-    document.getElementById("btn-cam-hub").addEventListener("click", () =>
+    /* Scanner hub */
+    const barcodeHub = $("hub-barcode");
+    Scanner.bindBarcodeInput(barcodeHub, handleHubScan);
+    $("btn-hub-lookup").addEventListener("click", () => handleHubScan(barcodeHub.value.trim()));
+    $("btn-cam-hub").addEventListener("click", () =>
       Scanner.toggleCamera(
         "reader-hub",
         (code) => {
-          hubBarcode.value = code;
+          barcodeHub.value = code;
           handleHubScan(code);
         },
-        (msg) => showToast(msg, "warn")
+        (message) => showToast(message, "warn")
       )
     );
 
-    document.getElementById("btn-reset-demo").addEventListener("click", async () => {
+    $("btn-reset-demo").addEventListener("click", async () => {
+      if (!window.confirm("Reset all demo data? This restores the seeded inventory, batches and history.")) return;
       try {
         await API.resetDemo();
+        state.facilityId = 1;
         await loadFacilities();
         await refreshActiveView();
-        showToast("Database seeded data restored.");
-      } catch (err) {
-        showToast(err.message, "error");
+        showToast("Demo dataset restored.", "success");
+      } catch (error) {
+        console.error(error);
+        showToast(error.message, "error");
       }
     });
   }
@@ -995,6 +1684,9 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    init().catch((err) => showToast(err.message, "error"));
+    init().catch((error) => {
+      console.error(error);
+      showToast(error.message || "Unable to start the dashboard.", "error");
+    });
   });
 })();

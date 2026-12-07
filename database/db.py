@@ -1,11 +1,14 @@
-"""SQLite connection management and schema initialization."""
+"""SQLite connection management, schema initialization and lightweight migrations."""
 
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 import sqlite3
 from typing import Iterator
 
 import config
+
+SCHEMA_VERSION = 2
 
 
 def get_db_path() -> Path:
@@ -14,13 +17,15 @@ def get_db_path() -> Path:
 
 
 def connect(db_path: Path | None = None) -> sqlite3.Connection:
-    """Open a SQLite connection configured with Row factory and foreign keys."""
+    """Open a SQLite connection tuned for short, concurrent web requests."""
     target = Path(db_path) if db_path is not None else get_db_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(target), check_same_thread=False)
+    conn = sqlite3.connect(str(target), timeout=10, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA synchronous = NORMAL;")
+    conn.execute("PRAGMA busy_timeout = 5000;")
     return conn
 
 
@@ -38,6 +43,18 @@ def get_db(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def facility_exists(conn: sqlite3.Connection, facility_id: int) -> bool:
+    """Return True when a facility id exists in the database."""
+    row = conn.execute("SELECT 1 FROM facilities WHERE id = ?", (facility_id,)).fetchone()
+    return row is not None
+
+
+def medicine_exists(conn: sqlite3.Connection, medicine_id: int) -> bool:
+    """Return True when a medicine id exists in the database."""
+    row = conn.execute("SELECT 1 FROM medicines WHERE id = ?", (medicine_id,)).fetchone()
+    return row is not None
+
+
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS facilities (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -46,7 +63,9 @@ CREATE TABLE IF NOT EXISTS facilities (
     location TEXT NOT NULL,
     distance_km REAL NOT NULL DEFAULT 0.0,
     transport_hours REAL NOT NULL DEFAULT 0.0,
-    contact TEXT NOT NULL DEFAULT ''
+    contact TEXT NOT NULL DEFAULT '',
+    lat REAL,
+    lng REAL
 );
 
 CREATE TABLE IF NOT EXISTS medicines (
@@ -55,9 +74,9 @@ CREATE TABLE IF NOT EXISTS medicines (
     name TEXT NOT NULL,
     generic_name TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL DEFAULT 'General',
-    unit_rate REAL NOT NULL,
-    lead_time_days INTEGER NOT NULL DEFAULT 5,
-    min_stock_level INTEGER NOT NULL DEFAULT 25
+    unit_rate REAL NOT NULL CHECK (unit_rate > 0),
+    lead_time_days INTEGER NOT NULL DEFAULT 5 CHECK (lead_time_days >= 1),
+    min_stock_level INTEGER NOT NULL DEFAULT 25 CHECK (min_stock_level >= 0)
 );
 
 CREATE TABLE IF NOT EXISTS batches (
@@ -117,14 +136,44 @@ CREATE TABLE IF NOT EXISTS procurement_orders (
     FOREIGN KEY (medicine_id) REFERENCES medicines(id)
 );
 
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_batches_facility_med ON batches(facility_id, medicine_id);
 CREATE INDEX IF NOT EXISTS idx_batches_expiry ON batches(expiry_date);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_batches_natural
+    ON batches(facility_id, medicine_id, batch_number, expiry_date);
 CREATE INDEX IF NOT EXISTS idx_movements_facility_date ON stock_movements(facility_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_movements_medicine_date ON stock_movements(medicine_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_medicines_barcode ON medicines(barcode);
+CREATE INDEX IF NOT EXISTS idx_redistribution_created ON redistribution_orders(created_at);
 """
 
 
+def _column_names(conn: sqlite3.Connection, table: str) -> set[str]:
+    """Return the column names currently present on a table."""
+    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _apply_migrations(conn: sqlite3.Connection) -> None:
+    """Apply additive migrations so older databases keep working."""
+    facility_columns = _column_names(conn, "facilities")
+    for column in ("lat", "lng"):
+        if column not in facility_columns:
+            conn.execute(f"ALTER TABLE facilities ADD COLUMN {column} REAL")
+
+    applied = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] or 0
+    if applied < SCHEMA_VERSION:
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+            (SCHEMA_VERSION, datetime.now().isoformat(timespec="seconds")),
+        )
+
+
 def init_db(db_path: Path | None = None) -> None:
-    """Create tables and indexes if they do not exist."""
+    """Create tables/indexes if missing and apply additive migrations."""
     with get_db(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+        _apply_migrations(conn)

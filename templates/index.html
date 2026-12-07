@@ -3,98 +3,138 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Pharmacy_check — Medical Inventory &amp; Supply Intelligence</title>
-  <link rel="stylesheet" href="/static/css/styles.css" />
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
+  <meta name="theme-color" content="#071a2e" />
+  <title>Pharmacy_check — Medicine Supply Intelligence</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230d9488'/%3E%3Cpath d='M13 6h6v7h7v6h-7v7h-6v-7H6v-6h7z' fill='%23eafffb'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=2.1.2" />
+  <script src="/static/vendor/chart.umd.min.js?v=2.1.2" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
 <body>
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8.4 12 3 3 8.4l9 5.4 9-5.4Z"/><path d="M3 8.4v7.2l9 5.4 9-5.4V8.4"/><path d="M12 13.8V21"/></symbol>
+    <symbol id="i-in" viewBox="0 0 24 24"><path d="M12 3v11"/><path d="m7.5 9.5 4.5 4.5 4.5-4.5"/><path d="M4 20.5h16"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M12 20V9"/><path d="m7.5 13.5 4.5-4.5 4.5 4.5"/><path d="M4 3.5h16"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v2"/><path d="M20 16v2a2 2 0 0 1-2 2h-2"/><path d="M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M4 12h16"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-network" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.4"/><circle cx="5" cy="19" r="2.4"/><circle cx="19" cy="19" r="2.4"/><path d="M12 7.4v4.2"/><path d="m10.3 11.9-3.7 4.9"/><path d="m13.7 11.9 3.7 4.9"/></symbol>
+    <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="5" y="4.5" width="14" height="16" rx="2.5"/><path d="M9.5 4.5V3h5v1.5"/><path d="m9 13 2.2 2.2L15 11"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 1.9 5 5 1.9-5 1.9L12 16.8l-1.9-5-5-1.9 5-1.9L12 3Z"/><path d="m18.5 15.5.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4.5V11h-6.5"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-5.7 7-11a7 7 0 1 0-14 0c0 5.3 7 11 7 11Z"/><circle cx="12" cy="10" r="2.6"/></symbol>
+    <symbol id="i-truck" viewBox="0 0 24 24"><path d="M3 6.5h11v10H3z"/><path d="M14 10h4l3 3v3.5h-7"/><circle cx="7" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.4 3 7.7 7 9 4-1.3 7-4.6 7-9V6l-7-3Z"/><path d="m9 12 2.2 2.2L15.5 10"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 3.5 19h17L12 4Z"/><path d="M12 9.5v4"/><path d="M12 16.6h.01"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13"/><path d="m13 7 5 5-5 5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
+  </svg>
+
   <div class="app-shell">
-    <!-- Mobile Sidebar Backdrop -->
     <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
 
-    <!-- Responsive Sidebar Navigation -->
-    <aside id="sidebar" class="sidebar" aria-label="Primary Sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Primary sidebar">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">Rx</div>
-        <div>
-          <div class="brand-name">Pharmacy_check</div>
-          <div class="brand-sub">Healthcare Inventory OS</div>
+        <div class="brand-mark" aria-hidden="true">
+          <svg class="brand-cross" viewBox="0 0 24 24"><path d="M9.4 3h5.2v6.4H21v5.2h-6.4V21H9.4v-6.4H3V9.4h6.4V3Z"/></svg>
         </div>
-        <button id="btn-close-sidebar" class="icon-btn mobile-only" aria-label="Close menu">&times;</button>
+        <div class="brand-text">
+          <div class="brand-name">Pharmacy_check</div>
+          <div class="brand-sub">Supply Intelligence OS</div>
+        </div>
+        <button id="btn-close-sidebar" class="icon-btn mobile-only" aria-label="Close menu">
+          <svg class="icon"><use href="#i-close"></use></svg>
+        </button>
       </div>
 
-      <nav class="nav-list" aria-label="Main Navigation">
+      <nav class="nav-list" aria-label="Main navigation">
+        <div class="nav-label">Command</div>
         <button class="nav-item active" data-view="dashboard">
-          <span class="nav-icon">&#9635;</span>
-          <span>Dashboard</span>
-        </button>
-        <button class="nav-item" data-view="inventory">
-          <span class="nav-icon">&#9783;</span>
-          <span>Inventory</span>
-        </button>
-        <button class="nav-item" data-view="stock-in">
-          <span class="nav-icon">&#8623;</span>
-          <span>Stock In</span>
-        </button>
-        <button class="nav-item" data-view="stock-out">
-          <span class="nav-icon">&#8625;</span>
-          <span>Stock Out</span>
-        </button>
-        <button class="nav-item" data-view="scanner">
-          <span class="nav-icon">&#9641;</span>
-          <span>Barcode Scanner</span>
-        </button>
-        <button class="nav-item" data-view="expiry">
-          <span class="nav-icon">&#9200;</span>
-          <span>Expiry Tracking</span>
-        </button>
-        <button class="nav-item" data-view="network">
-          <span class="nav-icon">&#9906;</span>
-          <span>Network Redistribution</span>
-        </button>
-        <button class="nav-item" data-view="procurement">
-          <span class="nav-icon">&#9745;</span>
-          <span>Procurement</span>
+          <svg class="icon nav-icon"><use href="#i-grid"></use></svg><span>Dashboard</span>
         </button>
         <button class="nav-item" data-view="intelligence">
-          <span class="nav-icon">&#9889;</span>
-          <span>Intelligence</span>
+          <svg class="icon nav-icon"><use href="#i-spark"></use></svg><span>Intelligence</span>
+        </button>
+
+        <div class="nav-label">Stock operations</div>
+        <button class="nav-item" data-view="inventory">
+          <svg class="icon nav-icon"><use href="#i-box"></use></svg><span>Inventory</span>
+        </button>
+        <button class="nav-item" data-view="stock-in">
+          <svg class="icon nav-icon"><use href="#i-in"></use></svg><span>Stock In</span>
+        </button>
+        <button class="nav-item" data-view="stock-out">
+          <svg class="icon nav-icon"><use href="#i-out"></use></svg><span>Stock Out</span>
+        </button>
+        <button class="nav-item" data-view="scanner">
+          <svg class="icon nav-icon"><use href="#i-scan"></use></svg><span>Barcode Scanner</span>
+        </button>
+        <button class="nav-item" data-view="expiry">
+          <svg class="icon nav-icon"><use href="#i-clock"></use></svg><span>Expiry Tracking</span>
+          <span class="nav-count" id="nav-badge-expiry" hidden>0</span>
+        </button>
+
+        <div class="nav-label">Network</div>
+        <button class="nav-item" data-view="network">
+          <svg class="icon nav-icon"><use href="#i-network"></use></svg><span>Network Redistribution</span>
+          <span class="nav-count" id="nav-badge-network" hidden>0</span>
+        </button>
+        <button class="nav-item" data-view="procurement">
+          <svg class="icon nav-icon"><use href="#i-clipboard"></use></svg><span>Procurement</span>
         </button>
       </nav>
+
+      <div class="sidebar-net">
+        <div class="sidebar-net-head">
+          <span>Network pulse</span>
+          <span class="tiny-live"><i></i>live</span>
+        </div>
+        <div id="sidebar-network" class="sidebar-net-list">
+          <div class="sidebar-net-empty">Loading facilities…</div>
+        </div>
+      </div>
 
       <div class="sidebar-footer">
         <div class="date-pill">
           <span class="dot"></span>
-          <span>Server Date: <strong id="today-date">--</strong></span>
+          <span>Data date <strong id="today-date">--</strong></span>
         </div>
-        <button class="btn btn-ghost btn-sm full-width" id="btn-reset-demo" title="Restore initial database seed data">
-          Reset Seeded Data
+        <button class="btn btn-ghost btn-sm full-width" id="btn-reset-demo" title="Restore the seeded demo dataset">
+          <svg class="icon"><use href="#i-refresh"></use></svg> Reset demo data
         </button>
       </div>
     </aside>
 
-    <!-- Main Workspace -->
     <div class="main-area">
-      <!-- Top Action Header -->
       <header class="topbar">
         <div class="topbar-left">
-          <button id="btn-mobile-menu" class="icon-btn mobile-only" aria-label="Open navigation">&#9776;</button>
+          <button id="btn-mobile-menu" class="icon-btn mobile-only" aria-label="Open navigation">
+            <svg class="icon"><use href="#i-menu"></use></svg>
+          </button>
           <div class="facility-control">
-            <label for="facility-select" class="label-inline">Active Facility</label>
-            <select id="facility-select" class="select-input"></select>
+            <label for="facility-select" class="label-inline">Active facility</label>
+            <div class="select-wrap">
+              <select id="facility-select" class="select-input" aria-label="Active facility"></select>
+            </div>
           </div>
+          <div class="live-pill"><span class="live-dot"></span>Live inventory</div>
         </div>
 
         <div class="topbar-actions">
           <button class="btn btn-outline btn-sm" data-goto="scanner">
-            <span aria-hidden="true">&#9641;</span> Scanner
+            <svg class="icon"><use href="#i-scan"></use></svg><span class="hide-sm">Scan</span>
           </button>
           <button class="btn btn-primary btn-sm" data-goto="stock-in">
-            <span>+</span> Stock In
+            <svg class="icon"><use href="#i-plus"></use></svg><span class="hide-sm">Stock in</span>
           </button>
-          <button class="btn btn-accent btn-sm" data-goto="stock-out">
-            <span>&minus;</span> Stock Out
+          <button class="btn btn-dark btn-sm" data-goto="stock-out">
+            <svg class="icon"><use href="#i-out"></use></svg><span class="hide-sm">Dispense</span>
           </button>
         </div>
       </header>
@@ -103,178 +143,251 @@
 
       <main class="content">
         <!-- 1. DASHBOARD -->
-        <section id="view-dashboard" class="view active">
-          <div class="section-header">
-            <div>
-              <h1>Medical Inventory &amp; Supply Dashboard</h1>
-              <p class="muted">Live stock visibility, FEFO expiry status, demand tiers, and supply-chain alerts from SQLite.</p>
-            </div>
-            <div class="toolbar">
-              <button class="btn btn-outline btn-sm" id="btn-refresh-dashboard">Refresh Data</button>
-            </div>
-          </div>
-
-          <div class="kpi-grid">
-            <div class="kpi-card">
-              <div class="kpi-label">Active SKUs</div>
-              <div class="kpi-value" id="kpi-skus">--</div>
-              <div class="kpi-sub">Tracked in selected facility</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Usable Stock Units</div>
-              <div class="kpi-value" id="kpi-units">--</div>
-              <div class="kpi-sub">Valid non-expired inventory</div>
-            </div>
-            <div class="kpi-card kpi-warn">
-              <div class="kpi-label">Expiring (&le;30d) / Expired</div>
-              <div class="kpi-value" id="kpi-expiry">--</div>
-              <div class="kpi-sub">Units requiring immediate action</div>
-            </div>
-            <div class="kpi-card kpi-danger">
-              <div class="kpi-label">Critical Stockout Risks</div>
-              <div class="kpi-value" id="kpi-stockouts">--</div>
-              <div class="kpi-sub">&le;7 days of predicted cover</div>
-            </div>
-            <div class="kpi-card kpi-info">
-              <div class="kpi-label">Transfer Opportunities</div>
-              <div class="kpi-value" id="kpi-transfers">--</div>
-              <div class="kpi-sub">Cross-facility matches ready</div>
-            </div>
-          </div>
-
-          <div class="charts-grid">
-            <div class="card">
-              <div class="card-head">
-                <h3>Expiry Status Breakdown</h3>
-                <span class="badge badge-neutral">Live Batches</span>
-              </div>
-              <div class="chart-box">
-                <canvas id="chart-expiry-pie"></canvas>
+        <section id="view-dashboard" class="view active" aria-labelledby="dash-title">
+          <div class="hero">
+            <div class="hero-glow" aria-hidden="true"></div>
+            <div class="hero-main">
+              <div class="eyebrow eyebrow-light">Supply command centre</div>
+              <h1 id="dash-title" class="hero-title">Pharmacy network overview</h1>
+              <p class="hero-facility"><span id="hero-facility-name">—</span></p>
+              <p class="hero-sub">Predicted shortages, shelf-life risk and cross-facility rebalancing from live inventory data.</p>
+              <div id="dashboard-signals" class="hero-signals"></div>
+              <div class="hero-actions">
+                <button class="btn btn-teal" data-goto="intelligence">
+                  Review risk queue <svg class="icon"><use href="#i-arrow"></use></svg>
+                </button>
+                <button class="btn btn-ghost-light" data-goto="network">Rebalance network</button>
               </div>
             </div>
 
-            <div class="card">
-              <div class="card-head">
-                <h3>Demand Classification</h3>
-                <span class="badge badge-neutral">High vs. Least Bought</span>
+            <div class="hero-side">
+              <div class="hero-stat">
+                <span class="hero-stat-label">Stock health</span>
+                <div class="health-ring" id="hero-health-ring" style="--value:0"><span id="hero-health">--</span></div>
+                <span class="hero-stat-note">usable share of on-hand units</span>
               </div>
-              <div class="chart-box">
-                <canvas id="chart-demand-pie"></canvas>
+              <div class="hero-stat">
+                <span class="hero-stat-label">Value at risk</span>
+                <span class="hero-stat-value" id="hero-risk-value">--</span>
+                <span class="hero-stat-note" id="hero-risk-note">expiring and expired batches</span>
               </div>
-            </div>
-
-            <div class="card card-wide">
-              <div class="card-head">
-                <h3>14-Day Dispensing Trend</h3>
-                <span class="badge badge-neutral">Daily Units Sold</span>
-              </div>
-              <div class="chart-box chart-box-tall">
-                <canvas id="chart-trend"></canvas>
+              <div class="hero-stat">
+                <span class="hero-stat-label">Next predicted stockout</span>
+                <span class="hero-stat-value hero-stat-value-sm" id="hero-next-name">--</span>
+                <span class="hero-stat-note" id="hero-next-note">—</span>
               </div>
             </div>
           </div>
 
-          <div class="split-grid">
-            <div class="card">
-              <div class="card-head">
-                <h3>High Demand vs. Least Bought Medicines</h3>
-                <button class="btn btn-ghost btn-sm" data-goto="procurement">Procurement &rarr;</button>
+          <div class="kpi-ribbon" aria-label="Executive metrics">
+            <article class="kpi">
+              <div class="kpi-top"><span class="kpi-label">Network facilities</span><span class="kpi-icon teal"><svg class="icon"><use href="#i-network"></use></svg></span></div>
+              <span class="kpi-value" id="kpi-facilities">--</span>
+              <span class="kpi-note">Connected stock points</span>
+            </article>
+            <article class="kpi">
+              <div class="kpi-top"><span class="kpi-label">Usable stock</span><span class="kpi-icon sky"><svg class="icon"><use href="#i-box"></use></svg></span></div>
+              <span class="kpi-value" id="kpi-units">--</span>
+              <span class="kpi-note" id="kpi-units-note">—</span>
+            </article>
+            <article class="kpi is-warn">
+              <div class="kpi-top"><span class="kpi-label">Expiry alerts</span><span class="kpi-icon amber"><svg class="icon"><use href="#i-clock"></use></svg></span></div>
+              <span class="kpi-value" id="kpi-expiry">--</span>
+              <span class="kpi-note" id="kpi-expiry-note">—</span>
+            </article>
+            <article class="kpi is-danger">
+              <div class="kpi-top"><span class="kpi-label">Critical shortages</span><span class="kpi-icon red"><svg class="icon"><use href="#i-alert"></use></svg></span></div>
+              <span class="kpi-value" id="kpi-stockouts">--</span>
+              <span class="kpi-note" id="kpi-stockouts-note">—</span>
+            </article>
+            <article class="kpi is-teal">
+              <div class="kpi-top"><span class="kpi-label">Surplus stock</span><span class="kpi-icon teal"><svg class="icon"><use href="#i-shield"></use></svg></span></div>
+              <span class="kpi-value" id="kpi-surplus">--</span>
+              <span class="kpi-note">Units above target cover</span>
+            </article>
+            <article class="kpi">
+              <div class="kpi-top"><span class="kpi-label">Transfer matches</span><span class="kpi-icon navy"><svg class="icon"><use href="#i-truck"></use></svg></span></div>
+              <span class="kpi-value" id="kpi-transfers">--</span>
+              <span class="kpi-note">Surplus → shortage pairs</span>
+            </article>
+          </div>
+
+          <div class="dash-grid">
+            <section class="panel panel-trend">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Dispensing velocity</div>
+                  <h2 class="panel-title">14-day consumption trend</h2>
+                </div>
+                <div class="panel-tools">
+                  <span class="badge badge-neutral">Daily units dispensed</span>
+                  <button class="icon-btn" id="btn-refresh-dashboard" title="Refresh dashboard" aria-label="Refresh dashboard">
+                    <svg class="icon"><use href="#i-refresh"></use></svg>
+                  </button>
+                </div>
               </div>
-              <div class="chart-box chart-box-tall">
-                <canvas id="chart-demand-bar"></canvas>
+              <div class="chart-box chart-box-lg"><canvas id="chart-trend" aria-label="14-day consumption trend"></canvas></div>
+              <div class="panel-foot" id="trend-foot">—</div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Shelf-life health</div>
+                  <h2 class="panel-title">Expiry status mix</h2>
+                </div>
               </div>
+              <div class="chart-box chart-box-lg"><canvas id="chart-expiry-pie" aria-label="Expiry status breakdown"></canvas></div>
+              <div class="panel-foot">FEFO batches compared against today</div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Shelf-life horizon</div>
+                  <h2 class="panel-title">Units by expiry window</h2>
+                </div>
+              </div>
+              <div class="chart-box"><canvas id="chart-expiry-timeline" aria-label="Units by expiry window"></canvas></div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Demand tiers</div>
+                  <h2 class="panel-title">Usage classification</h2>
+                </div>
+              </div>
+              <div class="chart-box"><canvas id="chart-demand-pie" aria-label="Demand classification"></canvas></div>
+            </section>
+
+            <section class="panel panel-wide">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Demand vs. stock</div>
+                  <h2 class="panel-title">High movers and least-bought medicines</h2>
+                </div>
+                <button class="btn btn-ghost btn-sm" data-goto="procurement">Open procurement <svg class="icon"><use href="#i-arrow"></use></svg></button>
+              </div>
+              <div class="chart-box"><canvas id="chart-demand-bar" aria-label="High demand versus least bought medicines"></canvas></div>
               <div id="demand-summary-lists" class="demand-lists"></div>
-            </div>
+            </section>
 
-            <div class="card">
-              <div class="card-head">
-                <h3>Priority AI Decision Highlights</h3>
-                <button class="btn btn-ghost btn-sm" data-goto="intelligence">Full Intelligence &rarr;</button>
+            <section class="panel panel-decisions">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Explainable AI</div>
+                  <h2 class="panel-title">Priority decisions</h2>
+                </div>
+                <button class="btn btn-ghost btn-sm" data-goto="intelligence">All insights <svg class="icon"><use href="#i-arrow"></use></svg></button>
               </div>
               <div id="dashboard-decisions" class="decision-stack"></div>
-            </div>
+            </section>
           </div>
         </section>
 
         <!-- 2. INVENTORY -->
-        <section id="view-inventory" class="view">
-          <div class="section-header">
+        <section id="view-inventory" class="view" aria-labelledby="inventory-title">
+          <div class="view-head">
             <div>
-              <h1>Medicine Inventory &amp; FEFO Batches</h1>
-              <p class="muted">Real-time batch quantities sorted First-Expired, First-Out (FEFO) against today's date.</p>
+              <div class="eyebrow">Stock visibility</div>
+              <h1 id="inventory-title">Medicine inventory &amp; FEFO batches</h1>
+              <p class="sub">Batch quantities sorted first-expired-first-out against today, with stock cover indicators.</p>
             </div>
-            <div class="toolbar">
-              <input type="text" id="inventory-search" class="text-input" placeholder="Search medicine, generic, or barcode..." />
-              <select id="inventory-filter" class="select-input">
-                <option value="all">All Statuses</option>
-                <option value="expiring_soon">Expiring Soon</option>
-                <option value="expired">Has Expired Stock</option>
-                <option value="low_stock">Low Stock</option>
+            <div class="view-actions">
+              <label class="search-field">
+                <svg class="icon"><use href="#i-search"></use></svg>
+                <input type="text" id="inventory-search" class="text-input" placeholder="Search medicine, generic or barcode" autocomplete="off" />
+              </label>
+              <select id="inventory-filter" class="select-input" aria-label="Filter inventory by status">
+                <option value="all">All statuses</option>
+                <option value="expiring_soon">Expiring soon</option>
+                <option value="expired">Has expired stock</option>
+                <option value="low_stock">Low stock</option>
                 <option value="healthy">Healthy</option>
               </select>
             </div>
           </div>
 
-          <div class="card table-card">
+          <div class="mini-stats">
+            <div class="mini-stat"><span>Medicines shown</span><strong id="inventory-count">--</strong></div>
+            <div class="mini-stat"><span>Usable units</span><strong id="inv-stat-units">--</strong></div>
+            <div class="mini-stat"><span>Low stock SKUs</span><strong id="inv-stat-low">--</strong></div>
+            <div class="mini-stat"><span>Batch lines</span><strong id="inv-stat-batches">--</strong></div>
+          </div>
+
+          <section class="panel table-card">
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Medicine &amp; FEFO Batches</th>
+                    <th>Medicine &amp; FEFO batches</th>
                     <th>Category</th>
-                    <th>Unit Rate</th>
-                    <th>Usable Stock</th>
-                    <th>Expired</th>
-                    <th>Earliest Expiry</th>
+                    <th>Rate</th>
+                    <th>Usable stock</th>
+                    <th>Earliest expiry</th>
                     <th>Status</th>
-                    <th>Actions</th>
+                    <th class="align-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="inventory-tbody"></tbody>
               </table>
             </div>
-          </div>
+          </section>
         </section>
 
         <!-- 3. STOCK IN -->
-        <section id="view-stock-in" class="view">
-          <div class="section-header">
+        <section id="view-stock-in" class="view" aria-labelledby="stock-in-title">
+          <div class="view-head">
             <div>
-              <h1>Stock In &mdash; Receive &amp; Register Batches</h1>
-              <p class="muted">Scan a barcode or pick an existing medicine to add incoming units and batch expiry dates.</p>
+              <div class="eyebrow">Inbound</div>
+              <h1 id="stock-in-title">Stock in — receive &amp; register batches</h1>
+              <p class="sub">Scan a barcode or choose a catalogue medicine, then record units and expiry.</p>
             </div>
           </div>
 
           <div class="split-grid">
-            <div class="card">
-              <div class="card-head">
-                <h3>Receive Medicine Stock</h3>
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Receiving desk</div>
+                  <h2 class="panel-title">Register incoming stock</h2>
+                </div>
                 <span class="badge badge-info">POST /api/stock-in</span>
               </div>
 
-              <div class="scanner-box">
+              <div class="scan-stage">
+                <div class="scan-stage-inner">
+                  <div class="scan-corners" aria-hidden="true"></div>
+                  <svg class="scan-glyph" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-scan"></use></svg>
+                  <div class="scan-copy">
+                    <strong>Barcode / QR intake</strong>
+                    <span>USB scanner, camera or typed code</span>
+                  </div>
+                </div>
                 <div class="scan-input-row">
-                  <input type="text" id="in-barcode" class="text-input" placeholder="Scan barcode or enter CODE|NAME|RATE|EXPIRY..." autocomplete="off" />
+                  <input type="text" id="in-barcode" class="text-input" placeholder="Scan or type barcode / CODE|NAME|RATE|EXPIRY" autocomplete="off" />
                   <button type="button" class="btn btn-outline btn-sm" id="btn-lookup-in">Lookup</button>
                   <button type="button" class="btn btn-outline btn-sm" id="btn-cam-in">Camera</button>
                 </div>
                 <div id="reader-in" class="camera-reader hidden"></div>
-                <div class="field" style="margin-top:10px;">
-                  <label for="in-med-select">Or Select Existing Medicine from Database</label>
-                  <select id="in-med-select" class="select-input"></select>
-                </div>
+              </div>
+
+              <div class="field field-gap">
+                <label for="in-med-select">Or select an existing medicine</label>
+                <select id="in-med-select" class="select-input"></select>
               </div>
 
               <div id="in-lookup-info" class="info-banner hidden"></div>
 
-              <form id="form-stock-in" class="modal-form" style="margin-top:14px;">
+              <form id="form-stock-in" class="modal-form">
                 <div class="form-grid">
                   <div class="field">
-                    <label for="in-name">Medicine Name</label>
-                    <input type="text" id="in-name" class="text-input" required placeholder="Auto-filled on known barcode" />
+                    <label for="in-name">Medicine name</label>
+                    <input type="text" id="in-name" class="text-input" required placeholder="Auto-filled for known barcodes" />
                   </div>
                   <div class="field">
-                    <label for="in-generic">Generic Name</label>
+                    <label for="in-generic">Generic name</label>
                     <input type="text" id="in-generic" class="text-input" placeholder="Optional" />
                   </div>
                   <div class="field">
@@ -282,281 +395,375 @@
                     <input type="text" id="in-category" class="text-input" value="General" />
                   </div>
                   <div class="field">
-                    <label for="in-rate">Unit Rate ($)</label>
+                    <label for="in-rate">Unit rate (<span class="currency-label">₹</span>)</label>
                     <input type="number" step="0.01" min="0.01" id="in-rate" class="text-input" required placeholder="0.00" />
                   </div>
                   <div class="field">
-                    <label for="in-expiry">Expiry Date</label>
+                    <label for="in-expiry">Expiry date</label>
                     <input type="date" id="in-expiry" class="text-input" required />
                   </div>
                   <div class="field">
-                    <label for="in-units">Units Received</label>
-                    <input type="number" min="1" id="in-units" class="text-input input-emphasis" required placeholder="Enter quantity..." />
+                    <label for="in-units">Units received</label>
+                    <input type="number" min="1" id="in-units" class="text-input input-emphasis" required placeholder="Enter quantity" />
                   </div>
                   <div class="field">
-                    <label for="in-batch">Batch Number (Optional)</label>
+                    <label for="in-batch">Batch number</label>
                     <input type="text" id="in-batch" class="text-input" placeholder="Auto-generated if blank" />
                   </div>
                   <div class="field">
-                    <label for="in-min-stock">Min Stock Threshold</label>
+                    <label for="in-min-stock">Minimum stock level</label>
                     <input type="number" min="1" id="in-min-stock" class="text-input" value="25" />
                   </div>
                 </div>
                 <div class="modal-actions">
                   <button type="reset" class="btn btn-ghost" id="btn-reset-in-form">Clear</button>
-                  <button type="submit" class="btn btn-primary">Save Stock-In to Database</button>
+                  <button type="submit" class="btn btn-primary">Save stock-in</button>
                 </div>
               </form>
-            </div>
+            </section>
 
-            <div class="card">
-              <div class="card-head">
-                <h3>Batch Verification &amp; Current FEFO Stock</h3>
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Verification</div>
+                  <h2 class="panel-title">Current FEFO batches</h2>
+                </div>
               </div>
-              <div id="in-result-panel" class="muted">
-                Scan or select a medicine on the left to inspect current batches, or submit Stock-In to see the updated FEFO inventory.
+              <div id="in-result-panel" class="empty-state">
+                <svg class="icon"><use href="#i-box"></use></svg>
+                <p>Scan or select a medicine to inspect current batches, or save a stock-in to see the refreshed queue.</p>
               </div>
-            </div>
+            </section>
           </div>
         </section>
 
         <!-- 4. STOCK OUT -->
-        <section id="view-stock-out" class="view">
-          <div class="section-header">
+        <section id="view-stock-out" class="view" aria-labelledby="stock-out-title">
+          <div class="view-head">
             <div>
-              <h1>Stock Out &mdash; FEFO Dispensing &amp; Sale</h1>
-              <p class="muted">Automatically deducts from earliest non-expired batches (FEFO), warns on near-expiry, and blocks expired stock.</p>
+              <div class="eyebrow">Dispensing</div>
+              <h1 id="stock-out-title">Stock out — FEFO dispensing</h1>
+              <p class="sub">Deducts from the earliest non-expired batch first, blocks expired stock and surfaces prior-expiry alerts.</p>
             </div>
           </div>
 
           <div class="split-grid">
-            <div class="card">
-              <div class="card-head">
-                <h3>Dispense / Sell Medicine</h3>
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Dispensing desk</div>
+                  <h2 class="panel-title">Sell or dispense medicine</h2>
+                </div>
                 <span class="badge badge-info">POST /api/stock-out</span>
               </div>
 
-              <div class="scanner-box">
+              <div class="scan-stage">
+                <div class="scan-stage-inner">
+                  <div class="scan-corners" aria-hidden="true"></div>
+                  <svg class="scan-glyph" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-out"></use></svg>
+                  <div class="scan-copy">
+                    <strong>FEFO dispensing</strong>
+                    <span>Expired units are never dispensed</span>
+                  </div>
+                </div>
                 <div class="scan-input-row">
-                  <input type="text" id="out-barcode" class="text-input" placeholder="Scan barcode or enter code..." autocomplete="off" />
+                  <input type="text" id="out-barcode" class="text-input" placeholder="Scan or type barcode" autocomplete="off" />
                   <button type="button" class="btn btn-outline btn-sm" id="btn-lookup-out">Check</button>
                   <button type="button" class="btn btn-outline btn-sm" id="btn-cam-out">Camera</button>
                 </div>
                 <div id="reader-out" class="camera-reader hidden"></div>
-                <div class="field" style="margin-top:10px;">
-                  <label for="out-med-select">Or Select Medicine from Active Facility</label>
-                  <select id="out-med-select" class="select-input"></select>
-                </div>
+              </div>
+
+              <div class="field field-gap">
+                <label for="out-med-select">Or select a medicine from this facility</label>
+                <select id="out-med-select" class="select-input"></select>
               </div>
 
               <div id="out-preview" class="sell-preview hidden"></div>
 
-              <form id="form-stock-out" class="modal-form" style="margin-top:14px;">
+              <form id="form-stock-out" class="modal-form">
                 <div class="form-grid">
                   <div class="field">
-                    <label for="out-units">Units Dispensed / Sold</label>
+                    <label for="out-units">Units dispensed</label>
                     <input type="number" min="1" id="out-units" class="text-input input-emphasis" required value="1" />
                   </div>
                   <div class="field">
-                    <label for="out-notes">Dispensing / Prescription Note</label>
+                    <label for="out-notes">Dispensing note</label>
                     <input type="text" id="out-notes" class="text-input" value="Customer dispensing" />
                   </div>
                 </div>
                 <div class="modal-actions">
-                  <button type="submit" class="btn btn-accent">Confirm Sale &amp; FEFO Deduct</button>
+                  <button type="submit" class="btn btn-dark">Confirm sale &amp; FEFO deduct</button>
                 </div>
               </form>
-            </div>
+            </section>
 
-            <div class="card">
-              <div class="card-head">
-                <h3>FEFO Deduction Receipt &amp; Alerts</h3>
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Receipt</div>
+                  <h2 class="panel-title">FEFO deduction &amp; alerts</h2>
+                </div>
               </div>
-              <div id="out-receipt-panel" class="muted">
-                Scan or select a medicine to inspect its FEFO batch queue, prior expiry alerts, and partner shop backups before confirming sale.
+              <div id="out-receipt-panel" class="empty-state">
+                <svg class="icon"><use href="#i-out"></use></svg>
+                <p>Inspect the FEFO queue and partner backups before confirming a sale.</p>
               </div>
-            </div>
+            </section>
           </div>
         </section>
 
         <!-- 5. BARCODE SCANNER -->
-        <section id="view-scanner" class="view">
-          <div class="section-header">
+        <section id="view-scanner" class="view" aria-labelledby="scanner-title">
+          <div class="view-head">
             <div>
-              <h1>Barcode &amp; QR Scanner Hub</h1>
-              <p class="muted">Scan via camera, USB barcode scanner, or custom QR (<code>CODE|NAME|RATE|EXPIRY</code>) for instant stock &amp; expiry inspection.</p>
+              <div class="eyebrow">Scan hub</div>
+              <h1 id="scanner-title">Barcode &amp; QR scanner</h1>
+              <p class="sub">Camera, USB wedge scanner or custom QR payload (<code>CODE|NAME|RATE|EXPIRY</code>) for instant stock context.</p>
             </div>
           </div>
 
           <div class="split-grid">
-            <div class="card">
-              <div class="card-head">
-                <h3>Scan Medicine Barcode</h3>
-                <span class="badge badge-neutral">USB + Camera + QR</span>
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Capture</div>
+                  <h2 class="panel-title">Scan a medicine</h2>
+                </div>
+                <span class="badge badge-neutral">USB + camera + QR</span>
               </div>
-              <div class="scanner-box">
+              <div class="scan-stage scan-stage-lg">
+                <div class="scan-stage-inner">
+                  <div class="scan-corners" aria-hidden="true"></div>
+                  <svg class="scan-glyph" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-scan"></use></svg>
+                  <div class="scan-copy">
+                    <strong>Ready to scan</strong>
+                    <span>Point the camera at a barcode or use a USB scanner</span>
+                  </div>
+                </div>
                 <div class="scan-input-row">
-                  <input type="text" id="hub-barcode" class="text-input" placeholder="Focus here for USB scanner or enter barcode..." autocomplete="off" />
+                  <input type="text" id="hub-barcode" class="text-input" placeholder="Focus here for a USB scanner or type a barcode" autocomplete="off" />
                   <button type="button" class="btn btn-primary btn-sm" id="btn-hub-lookup">Lookup</button>
-                  <button type="button" class="btn btn-outline btn-sm" id="btn-cam-hub">Start Camera</button>
+                  <button type="button" class="btn btn-outline btn-sm" id="btn-cam-hub">Start camera</button>
                 </div>
                 <div id="reader-hub" class="camera-reader hidden"></div>
-                <div id="hub-db-chips" class="quick-barcodes"></div>
               </div>
-              <p class="muted" style="margin-top:8px;">
-                Quick-pick chips above are populated live from your SQLite database medicines for instant testing.
-              </p>
-            </div>
+              <div class="quick-barcodes" id="hub-db-chips"></div>
+              <p class="hint">Quick-pick chips are generated live from the medicines in your database.</p>
+            </section>
 
-            <div class="card">
-              <div class="card-head">
-                <h3>Scanned Medicine Intelligence</h3>
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Result</div>
+                  <h2 class="panel-title">Scanned medicine intelligence</h2>
+                </div>
               </div>
-              <div id="hub-scan-result" class="muted">
-                Scan any barcode to view local usable stock, expired units, FEFO batches, expiry warnings, and partner shop availability.
+              <div id="hub-scan-result" class="empty-state">
+                <svg class="icon"><use href="#i-scan"></use></svg>
+                <p>Scan any barcode to view usable stock, expired units, the FEFO queue, expiry warnings and partner availability.</p>
               </div>
-            </div>
+            </section>
           </div>
         </section>
 
         <!-- 6. EXPIRY TRACKING -->
-        <section id="view-expiry" class="view">
-          <div class="section-header">
+        <section id="view-expiry" class="view" aria-labelledby="expiry-title">
+          <div class="view-head">
             <div>
-              <h1>FEFO Expiry Tracking &amp; Wastage Alerts</h1>
-              <p class="muted">Monitors every batch against today's date and recommends clearance, FEFO priority, or inter-shop transfer.</p>
+              <div class="eyebrow">Shelf-life control</div>
+              <h1 id="expiry-title">Expiry tracking &amp; wastage prevention</h1>
+              <p class="sub">Every batch is compared with today and matched to a FEFO, clearance or redistribution action.</p>
             </div>
-            <div class="toolbar">
-              <select id="expiry-status-filter" class="select-input">
-                <option value="all">All At-Risk Batches</option>
-                <option value="expired">Expired Only</option>
-                <option value="critical">Critical (&le;30 Days)</option>
-                <option value="warning">Warning (31&ndash;90 Days)</option>
+            <div class="view-actions">
+              <span class="count-chip" id="expiry-count">--</span>
+              <select id="expiry-status-filter" class="select-input" aria-label="Filter at-risk batches">
+                <option value="all">All at-risk batches</option>
+                <option value="expired">Expired only</option>
+                <option value="critical">Critical (&le;30 days)</option>
+                <option value="warning">Warning (31–90 days)</option>
               </select>
             </div>
           </div>
 
-          <div class="kpi-grid">
-            <div class="kpi-card kpi-danger">
-              <div class="kpi-label">Expired Units</div>
-              <div class="kpi-value" id="exp-kpi-expired">--</div>
-              <div class="kpi-sub">Blocked from dispensing</div>
-            </div>
-            <div class="kpi-card kpi-warn">
-              <div class="kpi-label">Critical (&le;30 Days)</div>
-              <div class="kpi-value" id="exp-kpi-critical">--</div>
-              <div class="kpi-sub">Immediate FEFO / transfer</div>
-            </div>
-            <div class="kpi-card kpi-info">
-              <div class="kpi-label">Warning (31&ndash;90 Days)</div>
-              <div class="kpi-value" id="exp-kpi-warning">--</div>
-              <div class="kpi-sub">Monitor consumption pace</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Total Value at Risk</div>
-              <div class="kpi-value" id="exp-kpi-value">--</div>
-              <div class="kpi-sub">Across flagged batches</div>
-            </div>
+          <div class="kpi-ribbon kpi-ribbon-compact">
+            <article class="kpi is-danger">
+              <span class="kpi-label">Expired units</span>
+              <span class="kpi-value" id="exp-kpi-expired">--</span>
+              <span class="kpi-note">Blocked from dispensing</span>
+            </article>
+            <article class="kpi is-warn">
+              <span class="kpi-label">Critical (&le;30 days)</span>
+              <span class="kpi-value" id="exp-kpi-critical">--</span>
+              <span class="kpi-note">Immediate FEFO or transfer</span>
+            </article>
+            <article class="kpi">
+              <span class="kpi-label">Warning (31–90 days)</span>
+              <span class="kpi-value" id="exp-kpi-warning">--</span>
+              <span class="kpi-note">Monitor consumption pace</span>
+            </article>
+            <article class="kpi">
+              <span class="kpi-label">Value at risk</span>
+              <span class="kpi-value" id="exp-kpi-value">--</span>
+              <span class="kpi-note">Across flagged batches</span>
+            </article>
           </div>
 
-          <div class="card table-card">
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-kicker">Horizon</div>
+                <h2 class="panel-title">At-risk units by expiry window</h2>
+              </div>
+              <span class="badge badge-neutral">Current facility</span>
+            </div>
+            <div class="chart-box"><canvas id="chart-expiry-horizon" aria-label="At-risk units by expiry window"></canvas></div>
+          </section>
+
+          <section class="panel table-card">
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Medicine &amp; Batch</th>
+                    <th>Medicine &amp; batch</th>
                     <th>Units</th>
-                    <th>Expiry Date</th>
-                    <th>Days vs Today</th>
-                    <th>Value at Risk</th>
+                    <th>Expiry</th>
+                    <th>Countdown</th>
+                    <th>Value at risk</th>
                     <th>Status</th>
-                    <th>Recommended Action</th>
-                    <th>Quick Action</th>
+                    <th>Recommended action</th>
+                    <th class="align-right">Quick action</th>
                   </tr>
                 </thead>
                 <tbody id="expiry-tbody"></tbody>
               </table>
             </div>
-          </div>
+          </section>
         </section>
 
         <!-- 7. NETWORK REDISTRIBUTION -->
-        <section id="view-network" class="view">
-          <div class="section-header">
+        <section id="view-network" class="view" aria-labelledby="network-title">
+          <div class="view-head">
             <div>
-              <h1>Facility Network &amp; Smart Redistribution</h1>
-              <p class="muted">Inspect real-time medicine availability across all facilities and rebalance surplus stock to shortage sites.</p>
+              <div class="eyebrow">Facility network</div>
+              <h1 id="network-title">Network map &amp; smart redistribution</h1>
+              <p class="sub">Live stock by facility, automatic surplus-to-shortage matching and one-click transfers.</p>
             </div>
-            <div class="toolbar">
-              <input type="text" id="network-search" class="text-input" placeholder="Search medicine across all shops..." />
+            <div class="view-actions">
+              <label class="search-field">
+                <svg class="icon"><use href="#i-search"></use></svg>
+                <input type="text" id="network-search" class="text-input" placeholder="Search medicine across facilities" autocomplete="off" />
+              </label>
               <label class="checkbox-label">
                 <input type="checkbox" id="network-only-available" />
-                Available only
+                <span>Available only</span>
               </label>
-              <button class="btn btn-outline btn-sm" id="btn-add-facility">+ Add Facility</button>
+              <button class="btn btn-outline btn-sm" id="btn-add-facility">
+                <svg class="icon"><use href="#i-plus"></use></svg> Add facility
+              </button>
             </div>
           </div>
 
-          <div id="add-facility-panel" class="card hidden" style="margin-bottom:16px;">
-            <div class="card-head"><h3>Register Partner Facility</h3></div>
+          <section class="panel map-panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-kicker">Geospatial view</div>
+                <h2 class="panel-title">Facility network</h2>
+              </div>
+              <div id="map-totals" class="map-totals"></div>
+            </div>
+            <div class="map-layout">
+              <div class="map-wrap">
+                <svg id="network-map" role="img" aria-label="Map of pharmacy facilities and redistribution routes"></svg>
+                <div class="map-legend">
+                  <span><i class="legend-dot is-healthy"></i>Healthy</span>
+                  <span><i class="legend-dot is-warning"></i>Alerts</span>
+                  <span><i class="legend-dot is-critical"></i>Critical</span>
+                  <span><i class="legend-line"></i>Transfer route</span>
+                  <span><i class="legend-line is-urgent"></i>Urgent route</span>
+                </div>
+              </div>
+              <aside class="map-rail">
+                <div class="panel-kicker">Facilities</div>
+                <div id="map-facility-list" class="map-facility-list"></div>
+                <p class="hint">Select a facility to make it the active stock point.</p>
+              </aside>
+            </div>
+          </section>
+
+          <div id="add-facility-panel" class="panel hidden">
+            <div class="panel-head">
+              <div>
+                <div class="panel-kicker">Network growth</div>
+                <h2 class="panel-title">Register a partner facility</h2>
+              </div>
+            </div>
             <form id="form-add-facility" class="inline-form">
-              <input type="text" id="fac-name" class="text-input" placeholder="Facility Name" required />
-              <input type="text" id="fac-location" class="text-input" placeholder="Location / Area" required />
+              <input type="text" id="fac-name" class="text-input" placeholder="Facility name" required />
+              <input type="text" id="fac-location" class="text-input" placeholder="Location / area" required />
               <input type="number" step="0.1" min="0" id="fac-distance" class="text-input" placeholder="Distance (km)" value="5.0" required />
-              <input type="number" step="0.1" min="0.1" id="fac-hours" class="text-input" placeholder="Transport (hrs)" value="0.5" required />
-              <input type="text" id="fac-contact" class="text-input" placeholder="Contact Phone" />
-              <button type="submit" class="btn btn-primary">Save Facility</button>
+              <input type="number" step="0.1" min="0.1" id="fac-hours" class="text-input" placeholder="Transport (hours)" value="0.5" required />
+              <input type="text" id="fac-contact" class="text-input" placeholder="Contact phone" />
+              <button type="submit" class="btn btn-primary">Save facility</button>
             </form>
           </div>
 
-          <!-- Smart Redistribution Matches -->
-          <div class="card table-card" style="margin-bottom:16px;">
-            <div class="card-head">
-              <h3>Smart Redistribution Recommendations</h3>
-              <span class="badge badge-info">Auto-Matched Surplus &rarr; Shortage</span>
+          <section class="panel table-card">
+            <div class="panel-head">
+              <div>
+                <div class="panel-kicker">Recommendations</div>
+                <h2 class="panel-title">Surplus → shortage transfers</h2>
+              </div>
+              <span class="badge badge-info">Auto-matched from stock cover</span>
             </div>
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
                   <tr>
                     <th>Medicine</th>
-                    <th>From Surplus Facility</th>
-                    <th>To Shortage Facility</th>
-                    <th>Qty</th>
-                    <th>Distance / Time</th>
-                    <th>Urgency &amp; Rationale</th>
-                    <th>Action</th>
+                    <th>Donor facility</th>
+                    <th>Receiver facility</th>
+                    <th>Quantity</th>
+                    <th>Distance / time</th>
+                    <th>Urgency &amp; rationale</th>
+                    <th class="align-right">Action</th>
                   </tr>
                 </thead>
                 <tbody id="redistribution-recs-tbody"></tbody>
               </table>
             </div>
-          </div>
+          </section>
 
-          <!-- Manual Redistribution Form -->
-          <div class="card" style="margin-bottom:16px;">
-            <div class="card-head">
-              <h3>Manual Stock Transfer</h3>
-              <span class="badge badge-neutral">FEFO Atomic Transfer</span>
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-kicker">Manual control</div>
+                <h2 class="panel-title">Custom stock transfer</h2>
+              </div>
+              <span class="badge badge-neutral">Atomic FEFO transfer</span>
             </div>
             <form id="form-manual-transfer" class="inline-form">
-              <select id="tr-from" class="select-input" required></select>
-              <select id="tr-to" class="select-input" required></select>
-              <select id="tr-med" class="select-input" required></select>
+              <select id="tr-from" class="select-input" required aria-label="From facility"></select>
+              <select id="tr-to" class="select-input" required aria-label="To facility"></select>
+              <select id="tr-med" class="select-input" required aria-label="Medicine"></select>
               <input type="number" min="1" id="tr-qty" class="text-input" placeholder="Quantity" value="10" required />
               <input type="text" id="tr-reason" class="text-input" placeholder="Reason" value="Facility stock rebalance" />
-              <button type="submit" class="btn btn-primary">Execute Transfer</button>
+              <button type="submit" class="btn btn-primary">Execute transfer</button>
             </form>
-          </div>
+          </section>
 
-          <!-- Cross-Facility Stock Availability Cards -->
-          <h3 style="margin-bottom:10px;">Medicine Availability Across Facilities</h3>
+          <div class="section-label">
+            <h2>Medicine availability across facilities</h2>
+            <span class="section-line"></span>
+          </div>
           <div id="network-results" class="network-grid"></div>
 
-          <!-- Transfer History -->
-          <div class="card table-card" style="margin-top:16px;">
-            <div class="card-head">
-              <h3>Completed Redistribution History</h3>
+          <section class="panel table-card">
+            <div class="panel-head">
+              <div>
+                <div class="panel-kicker">Audit trail</div>
+                <h2 class="panel-title">Completed transfers</h2>
+              </div>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -573,54 +780,70 @@
                 <tbody id="transfer-history-tbody"></tbody>
               </table>
             </div>
-          </div>
+          </section>
         </section>
 
         <!-- 8. PROCUREMENT -->
-        <section id="view-procurement" class="view">
-          <div class="section-header">
+        <section id="view-procurement" class="view" aria-labelledby="procurement-title">
+          <div class="view-head">
             <div>
-              <h1>Intelligent Procurement Planning</h1>
-              <p class="muted">Purchase quantities calculated from consumption trends, supplier lead times, and slow-mover prevention.</p>
+              <div class="eyebrow">Replenishment</div>
+              <h1 id="procurement-title">Procurement planning</h1>
+              <p class="sub">Purchase quantities calculated from consumption trend, stock cover, safety stock and supplier lead time.</p>
+            </div>
+            <div class="view-actions">
+              <span class="budget-chip" id="proc-budget-badge">Est. budget: —</span>
             </div>
           </div>
 
-          <div class="card table-card" style="margin-bottom:16px;">
-            <div class="card-head">
-              <h3>Recommended Purchase Orders</h3>
-              <span class="badge badge-info" id="proc-budget-badge">Est. Budget: $0.00</span>
+          <div class="mini-stats">
+            <div class="mini-stat"><span>Purchase lines</span><strong id="proc-count">--</strong></div>
+            <div class="mini-stat"><span>Immediate orders</span><strong id="proc-immediate">--</strong></div>
+            <div class="mini-stat"><span>Planned reorders</span><strong id="proc-planned">--</strong></div>
+            <div class="mini-stat"><span>Slow movers flagged</span><strong id="proc-least">--</strong></div>
+          </div>
+
+          <section class="panel table-card">
+            <div class="panel-head">
+              <div>
+                <div class="panel-kicker">Buy list</div>
+                <h2 class="panel-title">Recommended purchase orders</h2>
+              </div>
             </div>
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
                   <tr>
                     <th>Medicine</th>
-                    <th>Current Stock</th>
-                    <th>Daily Burn</th>
-                    <th>Lead Time</th>
-                    <th>Suggested Qty</th>
-                    <th>Est. Cost</th>
+                    <th>Cover</th>
+                    <th>Daily burn</th>
+                    <th>Lead time</th>
+                    <th>Suggested qty</th>
+                    <th>Est. cost</th>
                     <th>Priority</th>
-                    <th>Action</th>
+                    <th class="align-right">Action</th>
                   </tr>
                 </thead>
                 <tbody id="proc-buy-tbody"></tbody>
               </table>
             </div>
-          </div>
+          </section>
 
           <div class="split-grid">
-            <div class="card table-card">
-              <div class="card-head">
-                <h3>Least-Bought Advisories (Avoid Over-Ordering)</h3>
-                <span class="badge badge-warning">Slow Movers</span>
+            <section class="panel table-card">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Guardrail</div>
+                  <h2 class="panel-title">Least-bought advisories</h2>
+                </div>
+                <span class="badge badge-warning">Avoid over-ordering</span>
               </div>
               <div class="table-wrap">
                 <table class="data-table">
                   <thead>
                     <tr>
                       <th>Medicine</th>
-                      <th>Sold (30d)</th>
+                      <th>Sold 30d</th>
                       <th>Stock</th>
                       <th>Cover</th>
                       <th>Advisory</th>
@@ -629,12 +852,15 @@
                   <tbody id="proc-least-tbody"></tbody>
                 </table>
               </div>
-            </div>
+            </section>
 
-            <div class="card table-card">
-              <div class="card-head">
-                <h3>Approved Purchase Orders (SQLite)</h3>
-                <span class="badge badge-safe">Saved Orders</span>
+            <section class="panel table-card">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Saved</div>
+                  <h2 class="panel-title">Approved purchase orders</h2>
+                </div>
+                <span class="badge badge-safe">SQLite</span>
               </div>
               <div class="table-wrap">
                 <table class="data-table">
@@ -650,78 +876,87 @@
                   <tbody id="proc-orders-tbody"></tbody>
                 </table>
               </div>
-            </div>
+            </section>
           </div>
         </section>
 
         <!-- 9. INTELLIGENCE -->
-        <section id="view-intelligence" class="view">
-          <div class="section-header">
+        <section id="view-intelligence" class="view" aria-labelledby="intelligence-title">
+          <div class="view-head">
             <div>
-              <h1>AI Supply-Chain Intelligence</h1>
-              <p class="muted">Predictive stockout forecasting, stock coverage analytics, and root-cause decision explanations.</p>
+              <div class="eyebrow">Decision engine</div>
+              <h1 id="intelligence-title">Supply-chain intelligence</h1>
+              <p class="sub">Predictive stockout forecasting, coverage analytics and the evidence behind every recommendation.</p>
             </div>
+            <div id="intel-risk-chips" class="risk-chips"></div>
           </div>
 
-          <div class="charts-grid" style="margin-bottom:16px;">
-            <div class="card">
-              <div class="card-head">
-                <h3>Stockout Risk Distribution</h3>
-                <span class="badge badge-neutral">Active Facility SKUs</span>
+          <div class="two-col">
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Risk profile</div>
+                  <h2 class="panel-title">Stockout risk distribution</h2>
+                </div>
               </div>
-              <div class="chart-box">
-                <canvas id="chart-intel-risk"></canvas>
-              </div>
-            </div>
+              <div class="chart-box"><canvas id="chart-intel-risk" aria-label="Stockout risk distribution"></canvas></div>
+            </section>
 
-            <div class="card">
-              <div class="card-head">
-                <h3>Days of Stock Cover vs. Lead Time</h3>
-                <span class="badge badge-neutral">Top At-Risk SKUs</span>
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-kicker">Cover vs. lead time</div>
+                  <h2 class="panel-title">Most at-risk medicines</h2>
+                </div>
               </div>
-              <div class="chart-box">
-                <canvas id="chart-intel-cover"></canvas>
-              </div>
-            </div>
+              <div class="chart-box"><canvas id="chart-intel-cover" aria-label="Days of stock cover versus lead time"></canvas></div>
+            </section>
           </div>
 
-          <div class="card table-card" style="margin-bottom:16px;">
-            <div class="card-head">
-              <h3>Predictive Stockout Intelligence</h3>
+          <section class="panel table-card">
+            <div class="panel-head">
+              <div>
+                <div class="panel-kicker">Forecast</div>
+                <h2 class="panel-title">Predictive stockout intelligence</h2>
+              </div>
             </div>
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
                   <tr>
                     <th>Medicine</th>
-                    <th>Usable Stock</th>
-                    <th>Daily Burn</th>
-                    <th>Demand Tier</th>
-                    <th>Days Remaining</th>
-                    <th>Predicted Stockout</th>
+                    <th>Usable stock</th>
+                    <th>Daily burn</th>
+                    <th>Demand tier</th>
+                    <th>Cover</th>
+                    <th>Predicted stockout</th>
                     <th>Risk</th>
-                    <th>Backup Partner Facilities</th>
+                    <th>Backup facilities</th>
                   </tr>
                 </thead>
                 <tbody id="intel-stockout-tbody"></tbody>
               </table>
             </div>
-          </div>
+          </section>
 
-          <div class="card">
-            <div class="card-head">
-              <h3>AI Decision Intelligence (Why, Affected Facilities &amp; Recommended Action)</h3>
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-kicker">Explainability</div>
+                <h2 class="panel-title">AI decision intelligence</h2>
+              </div>
+              <span class="badge badge-neutral">Why · who · what next</span>
             </div>
             <div id="intel-decisions-stack" class="decision-stack"></div>
-          </div>
+          </section>
         </section>
       </main>
     </div>
   </div>
 
-  <script src="/static/js/api.js" defer></script>
-  <script src="/static/js/scanner.js" defer></script>
-  <script src="/static/js/charts.js" defer></script>
-  <script src="/static/js/app.js" defer></script>
+  <script src="/static/js/api.js?v=2.1.2" defer></script>
+  <script src="/static/js/scanner.js?v=2.1.2" defer></script>
+  <script src="/static/js/charts.js?v=2.1.2" defer></script>
+  <script src="/static/js/app.js?v=2.1.2" defer></script>
 </body>
 </html>

@@ -21,12 +21,20 @@ def classify_expiry(expiry_str: str, today: date | None = None) -> tuple[int, st
     return days_left, "safe"
 
 
+def parse_date(value: str, field_name: str = "Expiry date") -> date:
+    """Parse an ISO date, raising a friendly ValueError on bad input."""
+    try:
+        return date.fromisoformat(str(value).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name} must be a valid YYYY-MM-DD date.") from exc
+
+
 def parse_barcode_input(raw_input: str) -> dict[str, Any]:
     """Parse either a standard barcode string or pipe-delimited QR payload.
 
     Supported custom QR format: BARCODE|NAME|RATE|EXPIRY_YYYY_MM_DD
     """
-    cleaned = raw_input.strip()
+    cleaned = str(raw_input or "").strip()
     if "|" in cleaned:
         parts = [p.strip() for p in cleaned.split("|")]
         parsed: dict[str, Any] = {"barcode": parts[0]}
@@ -82,10 +90,7 @@ def lookup_barcode(
     parsed = parse_barcode_input(raw_barcode)
     barcode = parsed["barcode"]
 
-    med = conn.execute(
-        "SELECT * FROM medicines WHERE barcode = ?",
-        (barcode,),
-    ).fetchone()
+    med = conn.execute("SELECT * FROM medicines WHERE barcode = ?", (barcode,)).fetchone()
 
     if not med:
         return {
@@ -182,16 +187,21 @@ def stock_in(
     """Add stock units from a scanned barcode + manual unit quantity."""
     if units <= 0:
         raise ValueError("Units must be greater than zero.")
+    if units > config.MAX_ORDER_QUANTITY:
+        raise ValueError(f"Units cannot exceed {config.MAX_ORDER_QUANTITY:,}.")
 
     parsed = parse_barcode_input(raw_barcode)
     barcode = parsed["barcode"]
     if not barcode:
         raise ValueError("Barcode is required.")
+    if len(barcode) > config.MAX_BARCODE_LENGTH:
+        raise ValueError("Barcode is too long.")
 
     eff_expiry = expiry_date or parsed.get("expiry_date")
     if not eff_expiry:
         raise ValueError("Expiry date (YYYY-MM-DD) is required.")
-    date.fromisoformat(eff_expiry)
+    expiry = parse_date(eff_expiry)
+    eff_expiry = expiry.isoformat()
 
     med = conn.execute("SELECT * FROM medicines WHERE barcode = ?", (barcode,)).fetchone()
     eff_rate = rate if rate is not None else parsed.get("rate")
@@ -200,6 +210,8 @@ def stock_in(
         eff_name = (name or parsed.get("name") or "").strip()
         if not eff_name:
             raise ValueError("Medicine name is required for a newly scanned barcode.")
+        if len(eff_name) > config.MAX_TEXT_LENGTH:
+            raise ValueError("Medicine name is too long.")
         if eff_rate is None or eff_rate <= 0:
             raise ValueError("Unit rate must be greater than zero.")
         cur = conn.execute(
@@ -207,7 +219,15 @@ def stock_in(
             INSERT INTO medicines (barcode, name, generic_name, category, unit_rate, lead_time_days, min_stock_level)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (barcode, eff_name, generic_name.strip(), category.strip() or "General", float(eff_rate), lead_time_days, min_stock_level),
+            (
+                barcode,
+                eff_name,
+                generic_name.strip()[: config.MAX_TEXT_LENGTH],
+                category.strip()[: config.MAX_TEXT_LENGTH] or "General",
+                float(eff_rate),
+                int(lead_time_days),
+                int(min_stock_level),
+            ),
         )
         med_id = cur.lastrowid
         med_name = eff_name
@@ -219,7 +239,7 @@ def stock_in(
         if eff_rate is not None and eff_rate > 0 and abs(final_rate - float(med["unit_rate"])) > 1e-6:
             conn.execute("UPDATE medicines SET unit_rate = ? WHERE id = ?", (final_rate, med_id))
 
-    eff_batch_no = batch_number.strip() or f"B-{datetime.now().strftime('%y%m%d%H%M')}"
+    eff_batch_no = (batch_number or "").strip()[:64] or f"B-{datetime.now().strftime('%y%m%d%H%M')}"
     existing_batch = conn.execute(
         """
         SELECT id, quantity FROM batches
@@ -254,12 +274,21 @@ def stock_in(
     )
 
     days_left, status = classify_expiry(eff_expiry, today)
+    warnings: list[str] = []
+    if status == "expired":
+        warnings.append(
+            f"Batch {eff_batch_no} is already expired ({eff_expiry}) and will be quarantined from dispensing."
+        )
+    elif status in ("critical", "warning"):
+        warnings.append(f"Batch {eff_batch_no} expires in {days_left} day(s); FEFO will dispense it first.")
+
     updated = lookup_barcode(conn, barcode, facility_id, today)
     return {
         "status": "ok",
         "message": f"Added {units} unit(s) of {med_name} (Batch {eff_batch_no}).",
         "expiry_status": status,
         "days_to_expiry": days_left,
+        "warnings": warnings,
         "inventory": updated,
     }
 
@@ -331,16 +360,21 @@ def stock_out(
                 f"Near-Expiry Notice: Batch {batch['batch_number']} expires in {days_left} day(s) ({batch['expiry_date']})."
             )
 
-        conn.execute(
-            "UPDATE batches SET quantity = quantity - ? WHERE id = ?",
-            (take, batch["id"]),
-        )
+        conn.execute("UPDATE batches SET quantity = quantity - ? WHERE id = ?", (take, batch["id"]))
         conn.execute(
             """
             INSERT INTO stock_movements (facility_id, medicine_id, batch_id, movement_type, quantity, unit_rate, notes, created_at)
             VALUES (?, ?, ?, 'OUT', ?, ?, ?, ?)
             """,
-            (facility_id, med["id"], batch["id"], take, float(med["unit_rate"]), notes, now_iso),
+            (
+                facility_id,
+                med["id"],
+                batch["id"],
+                take,
+                float(med["unit_rate"]),
+                (notes or "Customer dispensing")[: config.MAX_NOTES_LENGTH],
+                now_iso,
+            ),
         )
         deducted_batches.append(
             {
@@ -380,6 +414,13 @@ def get_inventory(
     today: date | None = None,
 ) -> dict[str, Any]:
     """Return full medicine inventory and batch expiry details for a facility."""
+    if status_filter not in config.INVENTORY_STATUS_FILTERS:
+        raise ValueError(
+            "Unknown status filter. Use one of: " + ", ".join(config.INVENTORY_STATUS_FILTERS)
+        )
+    if len(search) > config.MAX_SEARCH_LENGTH:
+        raise ValueError(f"Search text cannot exceed {config.MAX_SEARCH_LENGTH} characters.")
+
     ref_today = today or date.today()
     meds = conn.execute("SELECT * FROM medicines ORDER BY name ASC").fetchall()
     batch_rows = conn.execute(
@@ -439,13 +480,13 @@ def get_inventory(
         if status_filter != "all":
             if status_filter == "expired" and expired_qty == 0:
                 continue
-            elif status_filter == "expiring_soon" and not any(
+            if status_filter == "expiring_soon" and not any(
                 b["expiry_status"] in ("critical", "warning") for b in med_batches
             ):
                 continue
-            elif status_filter == "low_stock" and usable_qty > med["min_stock_level"]:
+            if status_filter == "low_stock" and usable_qty > med["min_stock_level"]:
                 continue
-            elif status_filter == "healthy" and overall_status != "healthy":
+            if status_filter == "healthy" and overall_status != "healthy":
                 continue
 
         items.append(
@@ -461,6 +502,7 @@ def get_inventory(
                 "usable_units": usable_qty,
                 "expired_units": expired_qty,
                 "total_units": usable_qty + expired_qty,
+                "stock_ratio": round(usable_qty / med["min_stock_level"], 2) if med["min_stock_level"] else None,
                 "earliest_expiry": earliest_expiry,
                 "earliest_days_to_expiry": earliest_days,
                 "overall_status": overall_status,

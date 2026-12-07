@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 from app import create_app  # noqa: E402
 from database.seed import seed_database  # noqa: E402
+from services.inventory_service import classify_expiry  # noqa: E402
 
 
 class PharmacyCheckTestCase(unittest.TestCase):
@@ -44,7 +45,11 @@ class PharmacyCheckTestCase(unittest.TestCase):
     def test_health_and_frontend_shell(self) -> None:
         res = self.request("GET", "/api/health")
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.json()["status"], "ok")
+        body = res.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertIn("currency", body)
+        self.assertIn("version", body)
+        self.assertIn("thresholds", body)
 
         page = self.request("GET", "/")
         self.assertEqual(page.status_code, 200)
@@ -61,6 +66,15 @@ class PharmacyCheckTestCase(unittest.TestCase):
             "Intelligence",
         ):
             self.assertIn(nav_label, page.text)
+
+    def test_expiry_classification_boundaries(self) -> None:
+        today = date(2026, 1, 1)
+        self.assertEqual(classify_expiry("2025-12-31", today), (-1, "expired"))
+        self.assertEqual(classify_expiry("2026-01-01", today), (0, "critical"))
+        self.assertEqual(classify_expiry("2026-01-31", today), (30, "critical"))
+        self.assertEqual(classify_expiry("2026-02-01", today), (31, "warning"))
+        self.assertEqual(classify_expiry("2026-04-01", today), (90, "warning"))
+        self.assertEqual(classify_expiry("2026-04-02", today), (91, "safe"))
 
     def test_barcode_stock_in_and_new_qr_registration(self) -> None:
         # Custom QR format CODE|NAME|RATE|EXPIRY
@@ -83,14 +97,56 @@ class PharmacyCheckTestCase(unittest.TestCase):
         self.assertEqual(body["inventory"]["medicine"]["name"], "Cefixime 200mg")
         self.assertEqual(body["inventory"]["medicine"]["unit_rate"], 18.5)
 
-        # Lookup by bare barcode afterwards
         lookup = self.request("GET", "/api/barcode/8909998887771?facility_id=1")
         self.assertEqual(lookup.status_code, 200)
         self.assertTrue(lookup.json()["found"])
         self.assertEqual(lookup.json()["usable_units"], 40)
 
+    def test_stock_in_validation_and_expired_batch_warning(self) -> None:
+        bad_date = self.request(
+            "POST",
+            "/api/stock-in",
+            json={
+                "facility_id": 1,
+                "barcode": "8901234560011",
+                "units": 5,
+                "expiry_date": "31-12-2026",
+            },
+        )
+        self.assertEqual(bad_date.status_code, 400)
+        self.assertIn("YYYY-MM-DD", bad_date.json()["detail"])
+
+        unknown_facility = self.request(
+            "POST",
+            "/api/stock-in",
+            json={
+                "facility_id": 999,
+                "barcode": "8901234560011",
+                "units": 5,
+                "expiry_date": (date.today() + timedelta(days=30)).isoformat(),
+            },
+        )
+        self.assertEqual(unknown_facility.status_code, 404)
+
+        expired = (date.today() - timedelta(days=2)).isoformat()
+        past_batch = self.request(
+            "POST",
+            "/api/stock-in",
+            json={
+                "facility_id": 1,
+                "barcode": "8901234560011",
+                "units": 5,
+                "expiry_date": expired,
+                "batch_number": "PAST-1",
+            },
+        )
+        self.assertEqual(past_batch.status_code, 200, past_batch.text)
+        payload = past_batch.json()
+        self.assertEqual(payload["expiry_status"], "expired")
+        self.assertTrue(payload["warnings"])
+        self.assertGreaterEqual(payload["inventory"]["expired_units"], 5)
+
     def test_stock_out_fefo_expiry_warning_and_expired_block(self) -> None:
-        # Paracetamol at facility 1 has 35u expiring in 18d (critical) and 140u in 210d
         sell = self.request(
             "POST",
             "/api/stock-out",
@@ -102,7 +158,6 @@ class PharmacyCheckTestCase(unittest.TestCase):
         self.assertTrue(len(data["expiry_warnings"]) >= 1)
         self.assertEqual(data["inventory"]["usable_units"], 165)
 
-        # Amoxicillin at facility 1 has 16 usable + 10 expired. Trying to sell 20 must fail!
         bad_sell = self.request(
             "POST",
             "/api/stock-out",
@@ -110,6 +165,49 @@ class PharmacyCheckTestCase(unittest.TestCase):
         )
         self.assertEqual(bad_sell.status_code, 400)
         self.assertIn("partner shop", bad_sell.json()["detail"].lower())
+
+    def test_inventory_filters_and_error_contract(self) -> None:
+        bad_status = self.request("GET", "/api/inventory?facility_id=1&status=bogus")
+        self.assertEqual(bad_status.status_code, 400)
+        self.assertIn("detail", bad_status.json())
+
+        missing_facility = self.request("GET", "/api/inventory?facility_id=999")
+        self.assertEqual(missing_facility.status_code, 404)
+
+        expired_only = self.request("GET", "/api/inventory?facility_id=1&status=expired")
+        self.assertEqual(expired_only.status_code, 200)
+        self.assertTrue(all(item["expired_units"] > 0 for item in expired_only.json()["items"]))
+
+        searched = self.request("GET", "/api/inventory?facility_id=1&search=insulin")
+        self.assertEqual(searched.status_code, 200)
+        self.assertEqual(searched.json()["count"], 1)
+
+    def test_dashboard_kpis_and_chart_invariants(self) -> None:
+        res = self.request("GET", "/api/dashboard?facility_id=1")
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        kpis = data["kpis"]
+
+        self.assertEqual(kpis["network_facilities"], 4)
+        self.assertGreater(kpis["total_usable_units"], 0)
+        self.assertGreaterEqual(kpis["surplus_units"], 0)
+        self.assertGreater(kpis["value_at_risk"], 0)
+        self.assertTrue(0 <= kpis["stock_health_pct"] <= 100)
+        self.assertIsNotNone(kpis["next_stockout"])
+
+        charts = data["charts"]
+        self.assertEqual(len(charts["expiry_pie"]["values"]), 4)
+        self.assertEqual(len(charts["expiry_timeline"]["values"]), 5)
+        self.assertEqual(len(charts["consumption_trend"]["values"]), 14)
+
+        # Every batch unit is represented exactly once in the expiry mix.
+        self.assertEqual(
+            sum(charts["expiry_pie"]["values"]),
+            kpis["total_usable_units"] + kpis["expired_units"],
+        )
+        # The forward timeline excludes expired stock.
+        self.assertEqual(sum(charts["expiry_timeline"]["values"]), kpis["total_usable_units"])
+        self.assertTrue(data["top_decisions"])
 
     def test_network_search_and_redistribution_transfer(self) -> None:
         net = self.request("GET", "/api/network/search?query=Amoxicillin&facility_id=1")
@@ -134,6 +232,7 @@ class PharmacyCheckTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(transfer.status_code, 200, transfer.text)
+        self.assertGreater(transfer.json()["average_shelf_life_days"], 0)
 
         net_after = self.request("GET", "/api/network/search?query=Amoxicillin&facility_id=1").json()["items"][0]["shops"]
         city_after = next(s for s in net_after if s["facility_id"] == city_shop["facility_id"])
@@ -141,13 +240,86 @@ class PharmacyCheckTestCase(unittest.TestCase):
         self.assertEqual(city_after["usable_units"], before_city - 15)
         self.assertEqual(central_after["usable_units"], 31)
 
+        history = self.request("GET", "/api/redistribution/history").json()["transfers"]
+        self.assertTrue(any(t["quantity"] == 15 for t in history))
+
+    def test_network_map_and_facility_health(self) -> None:
+        map_res = self.request("GET", "/api/network/map")
+        self.assertEqual(map_res.status_code, 200)
+        map_data = map_res.json()
+
+        nodes = map_data["nodes"]
+        self.assertEqual(len(nodes), 4)
+        ids = {node["id"] for node in nodes}
+        for node in nodes:
+            self.assertIsInstance(node["lat"], (int, float))
+            self.assertIsInstance(node["lng"], (int, float))
+            self.assertGreaterEqual(node["usable_units"], 0)
+            self.assertIn(node["status"], ("healthy", "warning", "critical"))
+            self.assertIn("alert_batches", node)
+
+        for flow in map_data["flows"]:
+            self.assertIn(flow["from_facility_id"], ids)
+            self.assertIn(flow["to_facility_id"], ids)
+            self.assertGreater(flow["quantity"], 0)
+            self.assertNotEqual(flow["from_facility_id"], flow["to_facility_id"])
+
+        self.assertEqual(map_data["totals"]["facilities"], len(nodes))
+        self.assertEqual(
+            map_data["totals"]["network_usable_units"], sum(node["usable_units"] for node in nodes)
+        )
+
+    def test_redistribution_recommendation_invariants(self) -> None:
+        res = self.request("GET", "/api/intelligence/redistribution")
+        self.assertEqual(res.status_code, 200)
+        items = res.json()["items"]
+        self.assertTrue(items)
+        for item in items:
+            self.assertNotEqual(item["from_facility_id"], item["to_facility_id"])
+            self.assertGreater(item["recommended_qty"], 0)
+            self.assertIn(item["urgency"], ("Urgent", "Recommended"))
+            self.assertIn("reason", item)
+        self.assertIn("Urgent", [item["urgency"] for item in items])
+
+    def test_expiry_intelligence_only_flags_at_risk_batches(self) -> None:
+        res = self.request("GET", "/api/intelligence/expiry?facility_id=1")
+        self.assertEqual(res.status_code, 200)
+        items = res.json()["items"]
+        self.assertTrue(items)
+        self.assertNotIn("safe", {item["expiry_status"] for item in items})
+        days = [item["days_to_expiry"] for item in items]
+        self.assertEqual(days, sorted(days))
+        for item in items:
+            self.assertGreaterEqual(item["value_at_risk"], 0)
+            self.assertTrue(item["recommended_action"])
+
+    def test_value_at_risk_is_consistent_across_modules(self) -> None:
+        dashboard = self.request("GET", "/api/dashboard?facility_id=1").json()
+        expiry_items = self.request("GET", "/api/intelligence/expiry?facility_id=1").json()["items"]
+        expiry_total = round(sum(item["value_at_risk"] for item in expiry_items), 2)
+        self.assertAlmostEqual(dashboard["kpis"]["value_at_risk"], expiry_total, places=1)
+
+        stockout = self.request("GET", "/api/intelligence/stockout?facility_id=1").json()["items"]
+        for item in stockout:
+            if item["days_remaining"] > 365:
+                self.assertIsNone(item["predicted_stockout_date"])
+
+    def test_expiry_actions_require_real_partner_demand(self) -> None:
+        items = self.request("GET", "/api/intelligence/expiry?facility_id=1").json()["items"]
+        slow_mover = next(
+            item for item in items if item["medicine_name"].startswith("Ginkgo") and item["expiry_status"] == "critical"
+        )
+        self.assertNotIn("transfer", slow_mover["recommended_action"].lower())
+        self.assertIn("clearance", slow_mover["recommended_action"].lower())
+
+        high_demand_surplus = next(
+            item for item in items if item["medicine_name"].startswith("Azithromycin")
+        )
+        self.assertIn("transfer", high_demand_surplus["recommended_action"].lower())
+
     def test_all_five_intelligence_modules_and_dashboard(self) -> None:
         dash = self.request("GET", "/api/dashboard?facility_id=1")
         self.assertEqual(dash.status_code, 200)
-        d = dash.json()
-        self.assertEqual(len(d["charts"]["expiry_pie"]["values"]), 4)
-        self.assertEqual(len(d["charts"]["demand_pie"]["values"]), 3)
-        self.assertEqual(len(d["charts"]["consumption_trend"]["values"]), 14)
 
         intel = self.request("GET", "/api/intelligence/summary?facility_id=1")
         self.assertEqual(intel.status_code, 200)
@@ -158,6 +330,94 @@ class PharmacyCheckTestCase(unittest.TestCase):
         self.assertTrue(len(summary["procurement"]["buy_recommendations"]) > 0)
         self.assertTrue(len(summary["procurement"]["least_bought_advisories"]) > 0)
         self.assertTrue(len(summary["decisions"]) > 0)
+
+        for decision in summary["decisions"]:
+            self.assertIn(decision["severity"], ("critical", "warning", "info"))
+            self.assertTrue(decision["why"])
+            self.assertTrue(decision["recommended_action"])
+            self.assertTrue(decision["affected_facilities"])
+
+    def test_procurement_order_persistence_and_validation(self) -> None:
+        summary = self.request("GET", "/api/intelligence/summary?facility_id=1").json()
+        medicine = summary["procurement"]["buy_recommendations"][0]
+
+        created = self.request(
+            "POST",
+            "/api/procurement/create",
+            json={
+                "facility_id": 1,
+                "medicine_id": medicine["medicine_id"],
+                "suggested_qty": 12,
+                "notes": "test order",
+            },
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        order = created.json()["order"]
+        self.assertEqual(order["suggested_qty"], 12)
+        self.assertGreater(order["estimated_cost"], 0)
+
+        saved = self.request("GET", "/api/intelligence/summary?facility_id=1").json()["procurement_orders"]
+        self.assertEqual(saved[0]["id"], order["id"])
+
+        missing_medicine = self.request(
+            "POST",
+            "/api/procurement/create",
+            json={"facility_id": 1, "medicine_id": 9999, "suggested_qty": 5},
+        )
+        self.assertEqual(missing_medicine.status_code, 404)
+
+        too_large = self.request(
+            "POST",
+            "/api/procurement/create",
+            json={"facility_id": 1, "medicine_id": 1, "suggested_qty": 0},
+        )
+        self.assertEqual(too_large.status_code, 422)
+
+    def test_facility_duplicate_is_rejected(self) -> None:
+        duplicate = self.request(
+            "POST",
+            "/api/facilities",
+            json={
+                "name": "CityHealth Medical Store",
+                "location": "Another road",
+                "distance_km": 3.0,
+                "transport_hours": 0.4,
+            },
+        )
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertIn("already exists", duplicate.json()["detail"])
+
+        created = self.request(
+            "POST",
+            "/api/facilities",
+            json={
+                "name": "Lakeview Chemist",
+                "location": "Lake road",
+                "distance_km": 6.0,
+                "transport_hours": 0.8,
+            },
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        facility = created.json()["facility"]
+        self.assertTrue(facility["lat"] is not None and facility["lng"] is not None)
+
+    def test_demo_reset_restarts_primary_facility_id(self) -> None:
+        created = self.request(
+            "POST",
+            "/api/facilities",
+            json={"name": "Extra Store", "location": "Test lane", "distance_km": 2.0, "transport_hours": 0.3},
+        )
+        self.assertEqual(created.status_code, 200)
+        self.assertGreater(created.json()["facility"]["id"], 4)
+
+        reset = self.request("POST", "/api/demo/reset")
+        self.assertEqual(reset.status_code, 200)
+
+        facilities = self.request("GET", "/api/facilities").json()["facilities"]
+        self.assertEqual(sorted(f["id"] for f in facilities), [1, 2, 3, 4])
+        # Regression: the old seed left AUTOINCREMENT offsets, so facility 1 disappeared.
+        dashboard = self.request("GET", "/api/dashboard?facility_id=1")
+        self.assertEqual(dashboard.status_code, 200)
 
 
 if __name__ == "__main__":

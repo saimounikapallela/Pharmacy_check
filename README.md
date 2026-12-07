@@ -1,129 +1,193 @@
 # Pharmacy_check
-# Pharmacy_check – Smart Pharmacy Inventory Management System
 
-A web-based pharmacy inventory management platform designed to simplify stock management, improve inventory visibility, and support smarter pharmacy operations.
+**AI-powered medicine supply intelligence platform for a network of healthcare facilities.**
 
-## About the Project
+Healthcare facilities run out of medicines even when a nearby facility is holding surplus stock.
+Pharmacy_check closes that gap: it tracks every batch, predicts stockouts from real dispensing
+history, flags shelf-life risk, matches surplus to shortage across the facility network and
+explains each recommendation with the inventory data behind it.
 
-**Pharmacy_check** aims to make pharmacy inventory management more organized and efficient through a centralized digital platform. It brings inventory-related workflows, data management, and a user-friendly interface together to help pharmacies manage their stock more effectively.
+All data is simulated. There are no paid APIs, no external services and no real hospital
+integration.
 
-The project combines a Python-based backend with a web interface built using HTML, CSS, and JavaScript.
+---
 
-## Key Objectives
+## What the platform does
 
-- Simplify pharmacy inventory management.
-- Improve visibility into available stock.
-- Organize inventory-related information.
-- Reduce manual effort in routine inventory workflows.
-- Provide a foundation for intelligent, data-driven pharmacy operations.
+| Module | What it answers | Where it lives |
+| --- | --- | --- |
+| **Executive dashboard** | How many facilities, how much usable stock, what is short, what is surplus, which batches expire soon? | Dashboard view |
+| **Stockout intelligence** | Average daily consumption, days of cover, predicted stockout date and a 0–100 risk score per medicine | Intelligence view |
+| **Expiry intelligence** | Batch-level countdown, value at risk, projected waste, FEFO / transfer / clearance action | Expiry view |
+| **Redistribution intelligence** | Donor and receiver facilities, transferable quantity, distance, urgency and a one-click transfer | Network view |
+| **Procurement intelligence** | Suggested purchase quantity from burn rate, safety stock, lead time and target cover, plus "do not reorder" advisories | Procurement view |
+| **AI decision intelligence** | Why a recommendation exists, which facilities are affected, the evidence used and the expected impact | Intelligence view |
 
-## Technology Stack
+Supporting stock operations:
 
-| Component | Technology |
-|---|---|
-| Backend | Python |
-| Frontend | HTML, CSS, JavaScript |
-| Database | Project-configured database |
-| Architecture | Modular routes and services |
-| Testing | Python test suite |
+- **Barcode stock-in** — USB wedge scanner, webcam (`html5-qrcode`) or a custom QR payload
+  (`CODE|NAME|RATE|EXPIRY`) that registers a new medicine.
+- **FEFO dispensing** — sells from the earliest non-expired batch first, blocks expired stock,
+  warns on near-expiry batches and records every unit movement.
+- **Multi-facility search** — live availability, expiry and distance for every medicine across
+  all facilities.
+- **Facility network map** — an SVG map built from facility coordinates with stock health per
+  node and aggregated redistribution routes (no tile provider, no external map API).
+- **Facility registry** — add partner facilities; coordinates are derived from distance when not
+  supplied so new nodes appear on the map immediately.
+- **Demo reset** — restores the seeded dataset without leaving AUTOINCREMENT gaps.
 
-## Project Structure
+---
+
+## How the intelligence works
+
+All figures come from SQLite; nothing on the dashboard is hardcoded.
+
+**Consumption velocity** — blend of recent and monthly dispensing, so a spike is respected but
+not over-weighted:
+
+```
+daily_burn = 0.6 × (units sold in last 7 days ÷ 7) + 0.4 × (units sold in last 30 days ÷ 30)
+days_remaining = usable non-expired units ÷ daily_burn
+```
+
+**Stockout risk** — `critical` ≤ 7 days of cover, `warning` ≤ 14 days or stock at/below the
+minimum level, `watch` ≤ 30 days, otherwise `healthy`. The published risk score compares cover
+with the supplier lead time plus a 30-day horizon, and is floored at 65 when usable stock is at or
+below the minimum level. Projections beyond one year are reported as stable rather than a date.
+
+**Procurement quantity**:
+
+```
+safety_stock   = max(ceil(min_stock × 0.5), ceil(daily_burn × 4))
+target_stock   = ceil(daily_burn × (lead_time + 21)) + safety_stock
+order_quantity = max(0, target_stock - usable_units)
+```
+
+Slow movers with more than 30 days of excess stock are excluded from buying and listed as
+"Do not reorder" advisories instead.
+
+**Redistribution** — a facility in critical/warning condition is a receiver. Any facility holding
+stock above its own cover floor is a potential donor. A transfer is only proposed when the donor
+batches retain at least the 14-day shelf-life buffer (plus transport time) and the candidate is the
+best combination of fill ratio, distance and near-expiry stock saved from wastage.
+
+**Expiry actions** — projected sales before expiry are compared with batch quantity to estimate
+waste. A transfer is only recommended when a partner has enough genuine demand to absorb the stock;
+otherwise the platform suggests FEFO dispensing plus clearance.
+
+**Decision intelligence** — every explanation is assembled from the same metrics (`sold_7d`,
+`daily_burn`, `usable_units`, `lead_time_days`, batch expiry, value at risk) and returned with a
+structured evidence list, affected facilities and expected impact.
+
+---
+
+## Architecture
 
 ```text
 Pharmacy_check/
-│
-├── app.py
-├── config.py
+├── app.py                      FastAPI factory, lifespan seeding, DB error handler
+├── config.py                   Thresholds, currency, limits
 ├── database/
+│   ├── db.py                   Connections (WAL, busy timeout), schema, migrations
+│   └── seed.py                 Deterministic 4-facility, 12-medicine, 30-day dataset
 ├── routes/
+│   ├── pages.py                Serves the single-page dashboard
+│   ├── inventory_routes.py     Inventory, barcode, stock-in/out, demo reset
+│   ├── intelligence_routes.py  Dashboard + the five intelligence modules
+│   ├── network_routes.py       Facilities, network search, map, transfers
+│   └── common.py               Shared facility validation
 ├── services/
+│   ├── inventory_service.py    Expiry classification, FEFO movement, barcode parsing
+│   ├── intelligence_engine.py  Metrics, risk, expiry, redistribution, procurement, decisions
+│   └── network_service.py      Facility health, map overview, atomic transfers
 ├── static/
-│   ├── css/
-│   └── js/
-├── templates/
-├── tests/
-├── data/
-├── requirements.txt
-├── .gitignore
-└── README.md
+│   ├── css/styles.css          Navy / teal / white design system
+│   ├── js/api.js               Fetch wrappers with consistent error messages
+│   ├── js/charts.js            Chart.js renderers + DOM fallbacks
+│   ├── js/scanner.js           Camera + USB scanner input
+│   ├── js/app.js               View controller and rendering
+│   └── vendor/chart.umd.min.js Locally vendored Chart.js (works offline)
+├── templates/index.html        Application shell and all nine views
+└── tests/test_pharmacy.py      Backend, API, FEFO, intelligence and regression tests
 ```
 
-## Getting Started
-Then open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser.
-The browser link .
+**Database.** SQLite with WAL journaling, a 5-second busy timeout and foreign keys enforced.
+Tables: `facilities`, `medicines`, `batches`, `stock_movements`, `redistribution_orders`,
+`procurement_orders`, plus `schema_migrations` for additive migrations (older databases gain the
+facility coordinate columns on startup). A unique index on
+`(facility_id, medicine_id, batch_number, expiry_date)` prevents duplicate batches.
 
-### 1. Clone the repository
+**Performance.** A dashboard request computes the facility × medicine metric table once and passes
+it to every intelligence module instead of rescanning the database per module.
 
-```bash
-git clone https://github.com/saimounikapallela/Pharmacy_check.git
-```
+---
 
-### 2. Navigate to the project
+## API
 
-```bash
-cd Pharmacy_check
-```
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/health` | Status, server date, currency, thresholds, version |
+| GET | `/api/facilities` | Facilities with usable stock, alerts, SKUs, coordinates |
+| POST | `/api/facilities` | Register a facility (duplicate names rejected) |
+| GET | `/api/dashboard?facility_id=` | KPIs, chart datasets, top decisions |
+| GET | `/api/inventory?facility_id=&search=&status=` | Batch-level inventory with filter |
+| GET | `/api/barcode/{code}?facility_id=` | Medicine, batches, warnings, partner stock |
+| POST | `/api/stock-in` | Receive units / register a barcode |
+| POST | `/api/stock-out` | FEFO dispense |
+| GET | `/api/network/search?query=&facility_id=` | Cross-facility availability |
+| GET | `/api/network/map` | Map nodes, redistribution routes, network totals |
+| POST | `/api/redistribution/execute` | Atomic inter-facility transfer |
+| GET | `/api/redistribution/history` | Recent completed transfers |
+| GET | `/api/intelligence/stockout` | Module 1 |
+| GET | `/api/intelligence/expiry` | Module 2 |
+| GET | `/api/intelligence/redistribution` | Module 3 |
+| GET | `/api/intelligence/procurement` | Module 4 |
+| GET | `/api/intelligence/decisions` | Module 5 |
+| GET | `/api/intelligence/summary` | All modules in one response |
+| POST | `/api/procurement/create` | Persist an approved purchase order |
+| POST | `/api/demo/reset` | Restore the seeded dataset |
 
-### 3. Create a virtual environment
+Errors return `{"detail": "..."}`. Validation failures return `422`, unknown facilities and
+medicines return `404`, business-rule failures return `400`, and database failures return `503`
+with a generic message.
+
+---
+
+## Running locally
 
 ```bash
 python -m venv .venv
-```
-
-### 4. Activate the environment
-
-**Windows:**
-
-```powershell
-.venv\Scripts\activate
-```
-
-### 5. Install dependencies
-
-```bash
+# Windows: .venv\Scripts\activate
+source .venv/bin/activate
 pip install -r requirements.txt
-```
-
-### 6. Run the application
-
-Check the application startup configuration in `app.py` and follow its configured run command.
-
-## Future Scope
-
-- Enhanced inventory analytics and reporting.
-- More intelligent stock monitoring.
-- Improved inventory optimization.
-- Additional automation for pharmacy workflows.
-
-
-
-*Pharmacy_check – Building smarter and more organized pharmacy inventory workflows.*
-
-Smart pharmacy inventory, barcode POS, cross-facility stock visibility, and 5-module supply-chain intelligence platform powered by Python, FastAPI, and SQLite.
-
-## Key Capabilities
-
-- **Barcode Stock-In & Sell (FEFO POS):** Scan 1D/2D barcodes via webcam (`html5-qrcode`) or USB scanner (plus custom `CODE|NAME|RATE|EXPIRY` QR payloads) to auto-fill medicine details & rates, enter units received or sold, automatically deduct via First-Expired First-Out (FEFO), and surface prior expiry alerts.
-- **Expiry Date Monitoring:** Compares every batch against today's date (`Expired`, `Expiring <=30d`, `Warning 31-90d`, `Safe`).
-- **Multi-Facility Network Finder:** Search medicine availability across your main shop and partner medical shops, with distance/travel times and one-click stock transfers.
-- **Dashboards & Charts:** Pie/donut charts for expiry health and demand tiers (High Demand vs. Least Bought), bar comparisons, and 14-day consumption trends.
-- **5 Intelligence Modules:**
-  1. **Predictive Stockout Intelligence**
-  2. **Medicine Expiry Intelligence**
-  3. **Smart Resource Redistribution**
-  4. **Intelligent Procurement Planning** (including least-bought advisories)
-  5. **AI Decision Intelligence** (explaining *why*, *which facilities*, and *which action*)
-
-## Running Locally
-
-```powershell
 python app.py
 ```
 
-Then open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser.
+Open <http://127.0.0.1:8000>. The database is created and seeded on first start in `data/pharmacy.db`.
 
-## Running Tests
+Optional environment variables:
 
-```powershell
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PHARMACY_DB_PATH` | `data/pharmacy.db` | SQLite database location |
+| `PHARMACY_CURRENCY` | `₹` | Display currency for simulated prices |
+
+## Tests
+
+```bash
 python -m unittest discover -s tests -v
 ```
+
+The suite covers expiry classification boundaries, barcode registration, stock-in validation,
+FEFO dispensing and expired-stock blocking, inventory filters and error contracts, dashboard KPI
+invariants, value-at-risk consistency, redistribution invariants, facility health and map
+contracts, procurement persistence, duplicate-facility rejection and the demo-reset ID regression.
+
+## Notes and limitations
+
+- Data is simulated and prices are illustrative; the currency label is configurable.
+- Authentication and multi-user roles are out of scope for this hackathon build.
+- Camera scanning requires HTTPS or localhost; USB keyboard-wedge scanners work everywhere.
+- Chart.js is vendored for offline use; the camera library and web fonts load from public CDNs,
+  and charts fall back to readable HTML if Chart.js cannot load.

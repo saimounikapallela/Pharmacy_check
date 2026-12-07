@@ -1,4 +1,9 @@
-"""Analytical & Decision Intelligence Engine covering all 5 core modules."""
+"""Analytical and decision intelligence engine covering all five core modules.
+
+All figures are derived from the SQLite inventory, batch and dispensing data.
+A single metrics pass is shared per request through the optional ``metrics``
+argument so the dashboard does not re-scan the database for every module.
+"""
 
 from datetime import date, datetime, timedelta
 import math
@@ -9,13 +14,83 @@ import config
 from services.inventory_service import classify_expiry
 
 
+def money(value: float) -> str:
+    """Format a simulated monetary amount using the configured currency."""
+    return f"{config.CURRENCY_SYMBOL}{float(value):,.2f}"
+
+
+def _safety_stock(daily_burn: float, min_stock_level: int) -> int:
+    """Days-of-cover based safety stock, never below half the minimum level."""
+    return max(int(math.ceil(min_stock_level * 0.5)), int(math.ceil(daily_burn * config.SAFETY_STOCK_FACTOR)))
+
+
+def _target_stock(daily_burn: float, lead_time_days: int, min_stock_level: int) -> int:
+    """Target on-hand units: lead-time demand + coverage window + safety stock."""
+    coverage = daily_burn * (lead_time_days + config.TARGET_COVERAGE_DAYS)
+    return int(math.ceil(coverage)) + _safety_stock(daily_burn, min_stock_level)
+
+
+def _risk_assessment(
+    usable_units: int,
+    daily_burn: float,
+    lead_time_days: int,
+    min_stock_level: int,
+    today: date,
+) -> dict[str, Any]:
+    """Return coverage, risk band, a 0-100 risk score and a human-readable reason."""
+    has_demand = daily_burn > 0
+    if has_demand:
+        days_remaining = round(usable_units / daily_burn, 1)
+        # Projections beyond a year are not operationally meaningful.
+        predicted_stockout = (
+            (today + timedelta(days=int(math.floor(days_remaining)))).isoformat()
+            if days_remaining <= 365
+            else None
+        )
+    else:
+        days_remaining = 999.0
+        predicted_stockout = None
+
+    if usable_units == 0:
+        risk, reason = "critical", "No usable stock on hand."
+    elif days_remaining <= config.STOCKOUT_CRITICAL_DAYS:
+        risk, reason = "critical", "Cover runs out within 7 days."
+    elif days_remaining <= config.STOCKOUT_WARNING_DAYS:
+        risk, reason = "warning", "Cover is below the 14-day warning line."
+    elif usable_units <= min_stock_level:
+        risk, reason = "warning", "Usable stock is at or below the minimum level."
+    elif days_remaining <= config.STOCKOUT_WATCH_DAYS:
+        risk, reason = "watch", "Cover is inside the 30-day watch window."
+    else:
+        risk, reason = "healthy", "Cover is outside the watch window."
+
+    if usable_units == 0:
+        risk_score = 100
+    elif not has_demand:
+        risk_score = 25 if usable_units <= min_stock_level else 5
+        reason = "No dispensing history; risk is based on minimum stock level only."
+    else:
+        horizon = max(lead_time_days + config.STOCKOUT_WATCH_DAYS, 1)
+        risk_score = round(100 * (1 - min(days_remaining, horizon) / horizon))
+        if usable_units <= min_stock_level:
+            risk_score = max(risk_score, 65)
+
+    return {
+        "days_remaining": days_remaining,
+        "predicted_stockout_date": predicted_stockout,
+        "stockout_risk": risk,
+        "risk_score": max(0, min(100, int(risk_score))),
+        "risk_reason": reason,
+        "has_demand": has_demand,
+    }
+
+
 def _compute_facility_medicine_metrics(
     conn: sqlite3.Connection, today: date
 ) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
-    """Compute inventory, expiry, consumption velocity, and risk metrics across all facilities."""
-    today_str = today.isoformat()
-    d30 = (today - timedelta(days=30)).isoformat()
-    d7 = (today - timedelta(days=7)).isoformat()
+    """Compute inventory, expiry, consumption velocity and risk metrics across all facilities."""
+    d30 = (today - timedelta(days=29)).isoformat()
+    d7 = (today - timedelta(days=6)).isoformat()
 
     facilities = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM facilities").fetchall()}
     medicines = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM medicines").fetchall()}
@@ -66,23 +141,15 @@ def _compute_facility_medicine_metrics(
             else:
                 demand_tier = "Least Bought"
 
-            if daily_burn > 0:
-                days_remaining = round(usable_units / daily_burn, 1)
-                predicted_stockout = (today + timedelta(days=int(math.floor(days_remaining)))).isoformat()
-            else:
-                days_remaining = 999.0 if usable_units > 0 else 0.0
-                predicted_stockout = None
+            assessment = _risk_assessment(
+                usable_units,
+                daily_burn,
+                int(med["lead_time_days"]),
+                int(med["min_stock_level"]),
+                today,
+            )
 
-            if usable_units == 0:
-                stockout_risk = "critical"
-            elif days_remaining <= config.STOCKOUT_CRITICAL_DAYS:
-                stockout_risk = "critical"
-            elif days_remaining <= config.STOCKOUT_WARNING_DAYS or usable_units <= med["min_stock_level"]:
-                stockout_risk = "warning"
-            elif days_remaining <= config.STOCKOUT_WATCH_DAYS:
-                stockout_risk = "watch"
-            else:
-                stockout_risk = "healthy"
+            target_units = _target_stock(daily_burn, int(med["lead_time_days"]), int(med["min_stock_level"]))
 
             metrics.append(
                 {
@@ -96,19 +163,21 @@ def _compute_facility_medicine_metrics(
                     "generic_name": med["generic_name"],
                     "category": med["category"],
                     "unit_rate": float(med["unit_rate"]),
-                    "lead_time_days": med["lead_time_days"],
-                    "min_stock_level": med["min_stock_level"],
+                    "lead_time_days": int(med["lead_time_days"]),
+                    "min_stock_level": int(med["min_stock_level"]),
                     "usable_units": usable_units,
                     "expired_units": expired_units,
                     "critical_exp_units": critical_exp_units,
                     "warning_exp_units": warning_exp_units,
                     "sold_30d": sold_30d,
                     "sold_7d": sold_7d,
+                    "avg_30d": round(avg_30d, 2),
+                    "avg_7d": round(avg_7d, 2),
                     "daily_burn": daily_burn,
                     "demand_tier": demand_tier,
-                    "days_remaining": days_remaining,
-                    "predicted_stockout_date": predicted_stockout,
-                    "stockout_risk": stockout_risk,
+                    "target_stock_units": target_units,
+                    "surplus_units": max(0, usable_units - target_units),
+                    **assessment,
                     "batches": b_list,
                 }
             )
@@ -116,16 +185,37 @@ def _compute_facility_medicine_metrics(
     return metrics, facilities, medicines
 
 
-def get_stockout_predictions(
-    conn: sqlite3.Connection, facility_id: int, today: date | None = None
+def build_metrics(
+    conn: sqlite3.Connection, today: date | None = None
 ) -> list[dict[str, Any]]:
-    """Module 1: Predictive Stockout Intelligence."""
+    """Public entry point for one shared metrics pass across several modules."""
     ref_today = today or date.today()
-    metrics, _, _ = _compute_facility_medicine_metrics(conn, ref_today)
+    computed, _, _ = _compute_facility_medicine_metrics(conn, ref_today)
+    return computed
 
-    # Map backup stock per medicine across other facilities
+
+def _get_metrics(
+    conn: sqlite3.Connection, today: date, metrics: list[dict[str, Any]] | None
+) -> list[dict[str, Any]]:
+    """Reuse a metrics pass when supplied, otherwise compute one."""
+    if metrics is not None:
+        return metrics
+    computed, _, _ = _compute_facility_medicine_metrics(conn, today)
+    return computed
+
+
+def get_stockout_predictions(
+    conn: sqlite3.Connection,
+    facility_id: int,
+    today: date | None = None,
+    metrics: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Module 1: predictive stockout intelligence for one facility."""
+    ref_today = today or date.today()
+    all_metrics = _get_metrics(conn, ref_today, metrics)
+
     backups: dict[int, list[dict[str, Any]]] = {}
-    for m in metrics:
+    for m in all_metrics:
         if m["facility_id"] != facility_id and m["usable_units"] > m["min_stock_level"]:
             backups.setdefault(m["medicine_id"], []).append(
                 {
@@ -138,7 +228,7 @@ def get_stockout_predictions(
 
     risk_order = {"critical": 0, "warning": 1, "watch": 2, "healthy": 3}
     items = []
-    for m in metrics:
+    for m in all_metrics:
         if m["facility_id"] != facility_id:
             continue
         partner_list = sorted(backups.get(m["medicine_id"], []), key=lambda x: x["distance_km"])
@@ -150,6 +240,7 @@ def get_stockout_predictions(
                 "category": m["category"],
                 "usable_units": m["usable_units"],
                 "min_stock_level": m["min_stock_level"],
+                "target_stock_units": m["target_stock_units"],
                 "sold_7d": m["sold_7d"],
                 "sold_30d": m["sold_30d"],
                 "daily_burn": m["daily_burn"],
@@ -157,6 +248,8 @@ def get_stockout_predictions(
                 "days_remaining": m["days_remaining"],
                 "predicted_stockout_date": m["predicted_stockout_date"],
                 "stockout_risk": m["stockout_risk"],
+                "risk_score": m["risk_score"],
+                "risk_reason": m["risk_reason"],
                 "lead_time_days": m["lead_time_days"],
                 "partner_backups": partner_list,
             }
@@ -167,20 +260,22 @@ def get_stockout_predictions(
 
 
 def get_expiry_intelligence(
-    conn: sqlite3.Connection, facility_id: int, today: date | None = None
+    conn: sqlite3.Connection,
+    facility_id: int,
+    today: date | None = None,
+    metrics: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Module 2: Medicine Expiry Intelligence with concrete wastage-reduction actions."""
+    """Module 2: medicine expiry intelligence with wastage-reduction actions."""
     ref_today = today or date.today()
-    metrics, _, _ = _compute_facility_medicine_metrics(conn, ref_today)
+    all_metrics = _get_metrics(conn, ref_today, metrics)
 
-    # Find partner shops with stronger demand for potential expiry-saving transfer
     partner_demand: dict[int, list[dict[str, Any]]] = {}
-    for m in metrics:
+    for m in all_metrics:
         if m["facility_id"] != facility_id and m["daily_burn"] > 0:
             partner_demand.setdefault(m["medicine_id"], []).append(m)
 
     alerts: list[dict[str, Any]] = []
-    for m in metrics:
+    for m in all_metrics:
         if m["facility_id"] != facility_id:
             continue
         for b in m["batches"]:
@@ -200,14 +295,24 @@ def get_expiry_intelligence(
                     key=lambda p: p["daily_burn"],
                     default=None,
                 )
-                if best_partner and best_partner["daily_burn"] > m["daily_burn"]:
+                # Only route stock to a partner with enough real demand to absorb it.
+                partner_can_absorb = best_partner is not None and best_partner["daily_burn"] >= max(
+                    1.0, m["daily_burn"] * 1.5
+                )
+                absorb_capacity = (
+                    int(math.ceil(best_partner["daily_burn"] * max(0, days_left)))
+                    if partner_can_absorb
+                    else 0
+                )
+                transfer_units = min(likely_waste_units, absorb_capacity)
+                if partner_can_absorb and transfer_units >= 5:
                     action = (
-                        f"FEFO priority dispense + transfer ~{likely_waste_units} excess unit(s) to "
+                        f"FEFO priority dispense and transfer ~{transfer_units} excess unit(s) to "
                         f"{best_partner['facility_name']} (higher demand: {best_partner['daily_burn']}/day)."
                     )
                 else:
                     action = (
-                        f"FEFO priority dispense + apply clearance/bundle plan; ~{likely_waste_units} unit(s) "
+                        f"FEFO priority dispense and apply clearance/bundle plan; ~{likely_waste_units} unit(s) "
                         f"exceed local demand before expiry."
                     )
             else:
@@ -226,6 +331,7 @@ def get_expiry_intelligence(
                     "expiry_status": status,
                     "value_at_risk": value_at_risk,
                     "likely_waste_units": b["quantity"] if status == "expired" else likely_waste_units,
+                    "unit_rate": m["unit_rate"],
                     "recommended_action": action,
                 }
             )
@@ -235,14 +341,16 @@ def get_expiry_intelligence(
 
 
 def get_redistribution_recommendations(
-    conn: sqlite3.Connection, today: date | None = None
+    conn: sqlite3.Connection,
+    today: date | None = None,
+    metrics: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Module 3: Smart Resource Redistribution across facilities."""
+    """Module 3: smart resource redistribution across facilities."""
     ref_today = today or date.today()
-    metrics, _, _ = _compute_facility_medicine_metrics(conn, ref_today)
+    all_metrics = _get_metrics(conn, ref_today, metrics)
 
     by_med: dict[int, list[dict[str, Any]]] = {}
-    for m in metrics:
+    for m in all_metrics:
         by_med.setdefault(m["medicine_id"], []).append(m)
 
     recommendations: list[dict[str, Any]] = []
@@ -257,23 +365,21 @@ def get_redistribution_recommendations(
         if not deficits:
             continue
 
-        # Surplus shops: either healthy high stock OR excess near-expiry stock that won't sell locally
-        surpluses = []
+        surpluses: list[tuple[dict[str, Any], int, bool]] = []
         for f in fac_list:
             safety_floor = max(int(math.ceil(f["daily_burn"] * 10)), int(math.ceil(f["min_stock_level"] * 0.5)))
             excess_healthy = max(0, f["usable_units"] - safety_floor)
             near_exp_excess = 0
             if f["critical_exp_units"] > 0 and f["daily_burn"] > 0:
-                # units beyond 20 days of local burn
                 near_exp_excess = max(0, f["critical_exp_units"] - int(round(f["daily_burn"] * 15)))
-            offer_qty = max(excess_healthy, near_exp_excess)
+            offer_qty = max(excess_healthy, near_exp_excess, f["surplus_units"])
             if offer_qty >= 4:
                 surpluses.append((f, offer_qty, near_exp_excess > 0))
 
         for target in deficits:
-            needed_qty = max(
-                5,
-                int(math.ceil(target["daily_burn"] * (target["lead_time_days"] + 7))) - target["usable_units"],
+            needed_qty = (
+                int(math.ceil(target["daily_burn"] * (target["lead_time_days"] + 7)))
+                - target["usable_units"]
             )
             if needed_qty <= 0:
                 continue
@@ -290,16 +396,17 @@ def get_redistribution_recommendations(
                 transport_days = int(math.ceil(max(src["transport_hours"], target["transport_hours"]) / 24.0))
                 min_valid_days = config.MIN_SHELF_LIFE_BUFFER_DAYS + transport_days
                 eligible_units = sum(
-                    b["quantity"]
-                    for b in src["batches"]
-                    if b["days_to_expiry"] >= min_valid_days
+                    b["quantity"] for b in src["batches"] if b["days_to_expiry"] >= min_valid_days
                 )
                 transferable = min(offer_qty, eligible_units, needed_qty)
                 if transferable <= 0:
                     continue
 
-                # Prefer saving near-expiry surplus, closer distance, and larger fill ratio
-                score = (transferable / max(1, needed_qty)) * 50.0 + (40.0 / (1.0 + dist)) + (25.0 if has_near_exp else 0.0)
+                score = (
+                    (transferable / max(1, needed_qty)) * 50.0
+                    + (40.0 / (1.0 + dist))
+                    + (25.0 if has_near_exp else 0.0)
+                )
                 if score > best_score:
                     best_score = score
                     best_match = (src, transferable, dist, has_near_exp)
@@ -314,7 +421,7 @@ def get_redistribution_recommendations(
                 if has_near_exp:
                     reason += " (including near-expiry surplus saved from wastage)."
                 else:
-                    reason += f" ({dist:.1f} km apart)."
+                    reason += f" ({dist:.1f} km network gap)."
 
                 recommendations.append(
                     {
@@ -332,30 +439,35 @@ def get_redistribution_recommendations(
                         "saves_near_expiry": has_near_exp,
                         "reason": reason,
                         "priority_score": round(best_score, 1),
+                        "coverage_before_days": target["days_remaining"],
                     }
                 )
 
     recommendations.sort(key=lambda x: (-1 if x["urgency"] == "Urgent" else 0, -x["priority_score"]))
-    return recommendations
+    return recommendations[: config.MAX_RECOMMENDED_TRANSFERS]
 
 
 def get_procurement_plan(
-    conn: sqlite3.Connection, facility_id: int, today: date | None = None
+    conn: sqlite3.Connection,
+    facility_id: int,
+    today: date | None = None,
+    metrics: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Module 4: Intelligent Procurement Planning (what to buy vs. what to buy least)."""
+    """Module 4: intelligent procurement planning (what to buy vs. what not to buy)."""
     ref_today = today or date.today()
-    metrics, _, _ = _compute_facility_medicine_metrics(conn, ref_today)
+    all_metrics = _get_metrics(conn, ref_today, metrics)
 
     buy_recommendations: list[dict[str, Any]] = []
     least_bought_advisories: list[dict[str, Any]] = []
 
-    for m in metrics:
+    for m in all_metrics:
         if m["facility_id"] != facility_id:
             continue
 
-        safety_stock = max(int(math.ceil(m["min_stock_level"] * 0.5)), int(math.ceil(m["daily_burn"] * 4)))
-        target_stock = int(math.ceil(m["daily_burn"] * (m["lead_time_days"] + config.TARGET_COVERAGE_DAYS))) + safety_stock
+        safety_stock = _safety_stock(m["daily_burn"], m["min_stock_level"])
+        target_stock = m["target_stock_units"]
         shortfall = max(0, target_stock - m["usable_units"])
+        reorder_point = int(math.ceil(m["daily_burn"] * m["lead_time_days"])) + safety_stock
 
         if m["demand_tier"] == "Least Bought" and m["usable_units"] > max(15, int(m["daily_burn"] * 30)):
             least_bought_advisories.append(
@@ -368,13 +480,14 @@ def get_procurement_plan(
                     "sold_30d": m["sold_30d"],
                     "daily_burn": m["daily_burn"],
                     "days_remaining": m["days_remaining"],
-                    "advice": "Do Not Reorder — slow-moving / least-bought item with excess shelf stock.",
+                    "advice": "Do Not Reorder - slow-moving item with excess shelf stock.",
                 }
             )
             continue
 
         if shortfall > 0 and (
-            m["stockout_risk"] in ("critical", "warning", "watch") or m["usable_units"] < m["min_stock_level"]
+            m["stockout_risk"] in ("critical", "warning", "watch")
+            or m["usable_units"] < m["min_stock_level"]
         ):
             if m["stockout_risk"] == "critical":
                 priority = "Immediate Order"
@@ -394,9 +507,16 @@ def get_procurement_plan(
                     "demand_tier": m["demand_tier"],
                     "lead_time_days": m["lead_time_days"],
                     "days_remaining": m["days_remaining"],
+                    "safety_stock": safety_stock,
+                    "reorder_point": reorder_point,
+                    "target_stock_units": target_stock,
                     "suggested_order_qty": shortfall,
                     "estimated_cost": round(shortfall * m["unit_rate"], 2),
                     "priority": priority,
+                    "reason": (
+                        f"Cover of {m['days_remaining']} day(s) versus a {m['lead_time_days']}-day lead time; "
+                        f"order restores {target_stock} units of target cover."
+                    ),
                 }
             )
 
@@ -405,6 +525,8 @@ def get_procurement_plan(
     least_bought_advisories.sort(key=lambda x: x["sold_30d"])
 
     return {
+        "facility_id": facility_id,
+        "currency": config.CURRENCY_SYMBOL,
         "buy_recommendations": buy_recommendations,
         "least_bought_advisories": least_bought_advisories,
         "total_estimated_budget": round(sum(x["estimated_cost"] for x in buy_recommendations), 2),
@@ -412,14 +534,21 @@ def get_procurement_plan(
 
 
 def get_decision_intelligence(
-    conn: sqlite3.Connection, facility_id: int, today: date | None = None
+    conn: sqlite3.Connection,
+    facility_id: int,
+    today: date | None = None,
+    metrics: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Module 5: AI Decision Intelligence explaining why, who is affected, and what action helps."""
+    """Module 5: explain why each recommendation exists, who is affected and what to do."""
     ref_today = today or date.today()
-    stockouts = get_stockout_predictions(conn, facility_id, ref_today)
-    expiries = get_expiry_intelligence(conn, facility_id, ref_today)
-    transfers = get_redistribution_recommendations(conn, ref_today)
-    procurement = get_procurement_plan(conn, facility_id, ref_today)
+    all_metrics = _get_metrics(conn, ref_today, metrics)
+
+    stockouts = get_stockout_predictions(conn, facility_id, ref_today, metrics=all_metrics)
+    expiries = get_expiry_intelligence(conn, facility_id, ref_today, metrics=all_metrics)
+    transfers = get_redistribution_recommendations(conn, ref_today, metrics=all_metrics)
+    procurement = get_procurement_plan(conn, facility_id, ref_today, metrics=all_metrics)
+    facility = conn.execute("SELECT name FROM facilities WHERE id = ?", (facility_id,)).fetchone()
+    facility_name = facility["name"] if facility else f"Facility {facility_id}"
 
     decisions: list[dict[str, Any]] = []
 
@@ -435,25 +564,30 @@ def get_decision_intelligence(
             None,
         )
         why = (
-            f"Consumption averaged {s['daily_burn']} units/day ({s['sold_7d']} sold in last 7 days), "
-            f"leaving only {s['usable_units']} usable units ({s['days_remaining']} days of cover) vs. a "
+            f"Consumption averaged {s['daily_burn']} units/day ({s['sold_7d']} sold in the last 7 days), "
+            f"leaving {s['usable_units']} usable units ({s['days_remaining']} days of cover) against a "
             f"{s['lead_time_days']}-day supplier lead time."
         )
-        affected = [f"Primary Risk: Active Shop ({s['days_remaining']}d cover)"]
+        affected = [f"{facility_name} (active shop)"]
         if s["partner_backups"]:
             top_backup = s["partner_backups"][0]
-            affected.append(f"Surplus Available: {top_backup['facility_name']} ({top_backup['usable_units']} units)")
+            affected.append(f"{top_backup['facility_name']} ({top_backup['usable_units']} surplus units)")
 
         actions = []
+        impact_parts = []
         if matching_transfer:
             actions.append(
-                f"Transfer {matching_transfer['recommended_qty']} units from {matching_transfer['from_facility_name']} "
+                f"Transfer {matching_transfer['recommended_qty']} units from "
+                f"{matching_transfer['from_facility_name']} "
                 f"({matching_transfer['distance_km']} km, ~{matching_transfer['estimated_hours']}h)"
             )
+            impact_parts.append(f"{matching_transfer['recommended_qty']} units covered by redistribution")
         if matching_buy:
             actions.append(
-                f"Place supplier order for {matching_buy['suggested_order_qty']} units (${matching_buy['estimated_cost']:.2f})"
+                f"Place a supplier order for {matching_buy['suggested_order_qty']} units "
+                f"({money(matching_buy['estimated_cost'])})"
             )
+            impact_parts.append(f"{matching_buy['suggested_order_qty']} units replenished")
 
         decisions.append(
             {
@@ -462,8 +596,16 @@ def get_decision_intelligence(
                 "medicine_name": s["medicine_name"],
                 "headline": f"{s['medicine_name']} faces stockout in {s['days_remaining']} day(s)",
                 "why": why,
+                "evidence": [
+                    {"label": "7-day dispensing", "value": f"{s['sold_7d']} units"},
+                    {"label": "Daily burn", "value": f"{s['daily_burn']} units/day"},
+                    {"label": "Usable stock", "value": f"{s['usable_units']} units"},
+                    {"label": "Supplier lead time", "value": f"{s['lead_time_days']} days"},
+                ],
                 "affected_facilities": affected,
                 "recommended_action": " AND ".join(actions) if actions else "Expedite emergency replenishment.",
+                "impact": " + ".join(impact_parts) if impact_parts else "Shortage risk remains until restocked.",
+                "risk_score": s["risk_score"],
             }
         )
 
@@ -478,11 +620,19 @@ def get_decision_intelligence(
                 "headline": f"Batch {e['batch_number']} ({e['medicine_name']}) "
                 + ("has EXPIRED" if e["expiry_status"] == "expired" else f"expires in {e['days_to_expiry']} days"),
                 "why": (
-                    f"{e['quantity']} units worth ${e['value_at_risk']:.2f} are at risk because batch {e['batch_number']} "
-                    f"is dated {e['expiry_date']}."
+                    f"{e['quantity']} units worth {money(e['value_at_risk'])} are at risk because batch "
+                    f"{e['batch_number']} is dated {e['expiry_date']}."
                 ),
-                "affected_facilities": ["Active Shop Inventory"],
+                "evidence": [
+                    {"label": "Batch quantity", "value": f"{e['quantity']} units"},
+                    {"label": "Expiry date", "value": e["expiry_date"]},
+                    {"label": "Days to expiry", "value": f"{e['days_to_expiry']} days"},
+                    {"label": "Projected waste", "value": f"{e['likely_waste_units']} units"},
+                ],
+                "affected_facilities": [facility_name],
                 "recommended_action": e["recommended_action"],
+                "impact": f"{money(e['value_at_risk'])} of stock value protected",
+                "risk_score": 100 if e["expiry_status"] == "expired" else 75,
             }
         )
 
@@ -497,22 +647,29 @@ def get_decision_intelligence(
                     f"Only {lb['sold_30d']} unit(s) were dispensed in the last 30 days ({lb['daily_burn']}/day), "
                     f"yet {lb['usable_units']} units remain in stock."
                 ),
-                "affected_facilities": ["Active Shop Inventory"],
+                "evidence": [
+                    {"label": "30-day dispensing", "value": f"{lb['sold_30d']} units"},
+                    {"label": "Stock on hand", "value": f"{lb['usable_units']} units"},
+                    {"label": "Daily burn", "value": f"{lb['daily_burn']} units/day"},
+                ],
+                "affected_facilities": [facility_name],
                 "recommended_action": "Pause reorders, move stock only on confirmed demand, and prioritize selling existing units.",
+                "impact": "Avoids locking working capital in slow-moving stock",
+                "risk_score": 20,
             }
         )
 
     sev_rank = {"critical": 0, "warning": 1, "info": 2}
-    decisions.sort(key=lambda d: sev_rank.get(d["severity"], 9))
+    decisions.sort(key=lambda d: (sev_rank.get(d["severity"], 9), -d["risk_score"]))
     return decisions
 
 
 def get_dashboard_summary(
     conn: sqlite3.Connection, facility_id: int, today: date | None = None
 ) -> dict[str, Any]:
-    """Unified KPI + Chart.js datasets + urgent highlights for the main dashboard."""
+    """Unified KPI + chart datasets + urgent highlights for the main dashboard."""
     ref_today = today or date.today()
-    metrics, _, _ = _compute_facility_medicine_metrics(conn, ref_today)
+    metrics, facilities, _ = _compute_facility_medicine_metrics(conn, ref_today)
     fac_metrics = [m for m in metrics if m["facility_id"] == facility_id]
 
     total_skus = sum(1 for m in fac_metrics if m["usable_units"] > 0 or m["expired_units"] > 0)
@@ -520,34 +677,57 @@ def get_dashboard_summary(
     total_expired_units = sum(m["expired_units"] for m in fac_metrics)
     expiring_soon_units = sum(m["critical_exp_units"] for m in fac_metrics)
     critical_stockouts = sum(1 for m in fac_metrics if m["stockout_risk"] == "critical")
+    warning_stockouts = sum(1 for m in fac_metrics if m["stockout_risk"] == "warning")
+    surplus_units = sum(m["surplus_units"] for m in fac_metrics)
+    supply_value = round(sum(m["usable_units"] * m["unit_rate"] for m in fac_metrics), 2)
 
-    # Expiry Pie Chart (units across statuses)
-    safe_units = 0
-    warning_units = 0
-    critical_units = 0
-    expired_units = 0
+    safe_units = warning_units = critical_units = expired_units = 0
+    value_at_risk = 0.0
+    expiry_alerts = 0
+    timeline = [0, 0, 0, 0, 0]  # 0-30, 31-60, 61-90, 91-180, 180+
     for m in fac_metrics:
         for b in m["batches"]:
-            if b["expiry_status"] == "safe":
-                safe_units += b["quantity"]
-            elif b["expiry_status"] == "warning":
-                warning_units += b["quantity"]
-            elif b["expiry_status"] == "critical":
-                critical_units += b["quantity"]
+            qty = b["quantity"]
+            status = b["expiry_status"]
+            days = b["days_to_expiry"]
+            if status == "expired":
+                expired_units += qty
+                value_at_risk += qty * m["unit_rate"]
+                expiry_alerts += 1
+                continue
+            if status == "critical":
+                critical_units += qty
+                value_at_risk += qty * m["unit_rate"]
+                expiry_alerts += 1
+            elif status == "warning":
+                warning_units += qty
+                value_at_risk += qty * m["unit_rate"]
+                expiry_alerts += 1
             else:
-                expired_units += b["quantity"]
+                safe_units += qty
 
-    # Demand Pie Chart (SKU counts by demand tier)
+            if days <= 30:
+                timeline[0] += qty
+            elif days <= 60:
+                timeline[1] += qty
+            elif days <= 90:
+                timeline[2] += qty
+            elif days <= 180:
+                timeline[3] += qty
+            else:
+                timeline[4] += qty
+
+    stock_denominator = total_usable_units + total_expired_units
+    stock_health_pct = round(total_usable_units / stock_denominator * 100, 1) if stock_denominator else 0.0
+
     high_cnt = sum(1 for m in fac_metrics if m["demand_tier"] == "High Demand")
     mod_cnt = sum(1 for m in fac_metrics if m["demand_tier"] == "Moderate Demand")
     low_cnt = sum(1 for m in fac_metrics if m["demand_tier"] == "Least Bought")
 
-    # High Demand vs Least Bought Bar Chart
     sorted_by_demand = sorted(fac_metrics, key=lambda x: x["sold_30d"], reverse=True)
     top_high = sorted_by_demand[:5]
     top_low = sorted_by_demand[-3:][::-1]
 
-    # 14-day consumption trend
     start_14d = (ref_today - timedelta(days=13)).isoformat()
     trend_rows = conn.execute(
         """
@@ -567,24 +747,55 @@ def get_dashboard_summary(
         trend_labels.append(d_str[5:])
         trend_values.append(trend_map.get(d_str, 0))
 
-    transfers = get_redistribution_recommendations(conn, ref_today)
-    decisions = get_decision_intelligence(conn, facility_id, ref_today)
+    transfers = get_redistribution_recommendations(conn, ref_today, metrics=metrics)
+    decisions = get_decision_intelligence(conn, facility_id, ref_today, metrics=metrics)
+
+    at_risk = sorted(
+        (m for m in fac_metrics if m["stockout_risk"] in ("critical", "warning") and m["has_demand"]),
+        key=lambda m: m["days_remaining"],
+    )
+    next_stockout = None
+    if at_risk:
+        m = at_risk[0]
+        next_stockout = {
+            "medicine_name": m["medicine_name"],
+            "days_remaining": m["days_remaining"],
+            "predicted_stockout_date": m["predicted_stockout_date"],
+            "stockout_risk": m["stockout_risk"],
+            "risk_score": m["risk_score"],
+        }
+
+    facility_name = facilities.get(facility_id, {}).get("name", f"Facility {facility_id}")
 
     return {
         "today": ref_today.isoformat(),
         "facility_id": facility_id,
+        "facility_name": facility_name,
+        "currency": config.CURRENCY_SYMBOL,
         "kpis": {
+            "network_facilities": len(facilities),
             "total_skus": total_skus,
             "total_usable_units": total_usable_units,
             "expiring_soon_units": expiring_soon_units,
             "expired_units": total_expired_units,
+            "expiry_alerts": expiry_alerts,
             "critical_stockouts": critical_stockouts,
+            "warning_stockouts": warning_stockouts,
+            "surplus_units": surplus_units,
+            "supply_value": supply_value,
+            "value_at_risk": round(value_at_risk, 2),
+            "stock_health_pct": stock_health_pct,
             "redistribution_matches": len(transfers),
+            "next_stockout": next_stockout,
         },
         "charts": {
             "expiry_pie": {
                 "labels": ["Safe (>90d)", "Warning (31-90d)", "Expiring Soon (<=30d)", "Expired"],
                 "values": [safe_units, warning_units, critical_units, expired_units],
+            },
+            "expiry_timeline": {
+                "labels": ["0-30 days", "31-60 days", "61-90 days", "91-180 days", "180+ days"],
+                "values": timeline,
             },
             "demand_pie": {
                 "labels": ["High Demand", "Moderate Demand", "Least Bought"],
@@ -630,9 +841,14 @@ def create_procurement_order(
     """Persist an approved procurement order in SQLite."""
     if suggested_qty <= 0:
         raise ValueError("Order quantity must be greater than zero.")
+    if suggested_qty > config.MAX_ORDER_QUANTITY:
+        raise ValueError(f"Order quantity cannot exceed {config.MAX_ORDER_QUANTITY:,}.")
+    if not conn.execute("SELECT 1 FROM facilities WHERE id = ?", (facility_id,)).fetchone():
+        raise LookupError("Facility not found.")
     med = conn.execute("SELECT * FROM medicines WHERE id = ?", (medicine_id,)).fetchone()
     if not med:
         raise LookupError("Medicine not found.")
+
     est_cost = round(suggested_qty * float(med["unit_rate"]), 2)
     now_iso = datetime.now().isoformat(timespec="seconds")
     cur = conn.execute(
@@ -640,7 +856,14 @@ def create_procurement_order(
         INSERT INTO procurement_orders (facility_id, medicine_id, suggested_qty, estimated_cost, status, notes, created_at)
         VALUES (?, ?, ?, ?, 'ORDERED', ?, ?)
         """,
-        (facility_id, medicine_id, suggested_qty, est_cost, notes, now_iso),
+        (
+            facility_id,
+            medicine_id,
+            suggested_qty,
+            est_cost,
+            (notes or "")[: config.MAX_NOTES_LENGTH],
+            now_iso,
+        ),
     )
     row = conn.execute("SELECT * FROM procurement_orders WHERE id = ?", (cur.lastrowid,)).fetchone()
     return dict(row)

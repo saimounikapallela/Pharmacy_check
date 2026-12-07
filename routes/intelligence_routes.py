@@ -3,7 +3,9 @@
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+import config
 from database.db import get_db
+from routes.common import require_facility
 from services import intelligence_engine
 
 router = APIRouter(prefix="/api", tags=["Intelligence & Analytics"])
@@ -12,14 +14,18 @@ router = APIRouter(prefix="/api", tags=["Intelligence & Analytics"])
 class ProcurementCreateRequest(BaseModel):
     facility_id: int = Field(..., ge=1)
     medicine_id: int = Field(..., ge=1)
-    suggested_qty: int = Field(..., ge=1)
-    notes: str = "Approved from Intelligence Procurement Plan"
+    suggested_qty: int = Field(..., ge=1, le=config.MAX_ORDER_QUANTITY)
+    notes: str = Field(
+        default="Approved from Intelligence Procurement Plan",
+        max_length=config.MAX_NOTES_LENGTH,
+    )
 
 
 @router.get("/dashboard")
 def dashboard(facility_id: int = Query(1, ge=1)) -> dict:
-    """Return KPIs, Pie/Bar/Trend chart datasets, and top AI insights."""
+    """Return KPIs, chart datasets and top AI insights for one facility."""
     with get_db() as conn:
+        require_facility(conn, facility_id)
         return intelligence_engine.get_dashboard_summary(conn, facility_id=facility_id)
 
 
@@ -27,6 +33,7 @@ def dashboard(facility_id: int = Query(1, ge=1)) -> dict:
 def intelligence_stockout(facility_id: int = Query(1, ge=1)) -> dict:
     """Module 1: Predictive Stockout Intelligence."""
     with get_db() as conn:
+        require_facility(conn, facility_id)
         return {"items": intelligence_engine.get_stockout_predictions(conn, facility_id=facility_id)}
 
 
@@ -34,6 +41,7 @@ def intelligence_stockout(facility_id: int = Query(1, ge=1)) -> dict:
 def intelligence_expiry(facility_id: int = Query(1, ge=1)) -> dict:
     """Module 2: Medicine Expiry Intelligence."""
     with get_db() as conn:
+        require_facility(conn, facility_id)
         return {"items": intelligence_engine.get_expiry_intelligence(conn, facility_id=facility_id)}
 
 
@@ -46,8 +54,9 @@ def intelligence_redistribution() -> dict:
 
 @router.get("/intelligence/procurement")
 def intelligence_procurement(facility_id: int = Query(1, ge=1)) -> dict:
-    """Module 4: Intelligent Procurement Planning & Least-Bought advisories."""
+    """Module 4: Intelligent Procurement Planning & least-bought advisories."""
     with get_db() as conn:
+        require_facility(conn, facility_id)
         return intelligence_engine.get_procurement_plan(conn, facility_id=facility_id)
 
 
@@ -55,19 +64,22 @@ def intelligence_procurement(facility_id: int = Query(1, ge=1)) -> dict:
 def intelligence_decisions(facility_id: int = Query(1, ge=1)) -> dict:
     """Module 5: AI Decision Intelligence explanations."""
     with get_db() as conn:
+        require_facility(conn, facility_id)
         return {"items": intelligence_engine.get_decision_intelligence(conn, facility_id=facility_id)}
 
 
 @router.get("/intelligence/summary")
 def intelligence_summary(facility_id: int = Query(1, ge=1)) -> dict:
-    """Combined payload for all 5 intelligence modules."""
+    """Combined payload for all 5 intelligence modules using a single metrics pass."""
     with get_db() as conn:
+        require_facility(conn, facility_id)
+        metrics = intelligence_engine.build_metrics(conn)
         return {
-            "stockout": intelligence_engine.get_stockout_predictions(conn, facility_id=facility_id),
-            "expiry": intelligence_engine.get_expiry_intelligence(conn, facility_id=facility_id),
-            "redistribution": intelligence_engine.get_redistribution_recommendations(conn),
-            "procurement": intelligence_engine.get_procurement_plan(conn, facility_id=facility_id),
-            "decisions": intelligence_engine.get_decision_intelligence(conn, facility_id=facility_id),
+            "stockout": intelligence_engine.get_stockout_predictions(conn, facility_id, metrics=metrics),
+            "expiry": intelligence_engine.get_expiry_intelligence(conn, facility_id, metrics=metrics),
+            "redistribution": intelligence_engine.get_redistribution_recommendations(conn, metrics=metrics),
+            "procurement": intelligence_engine.get_procurement_plan(conn, facility_id, metrics=metrics),
+            "decisions": intelligence_engine.get_decision_intelligence(conn, facility_id, metrics=metrics),
             "procurement_orders": intelligence_engine.list_procurement_orders(conn, facility_id=facility_id),
         }
 
@@ -77,6 +89,7 @@ def create_procurement(payload: ProcurementCreateRequest) -> dict:
     """Save an approved purchase order to SQLite."""
     try:
         with get_db() as conn:
+            require_facility(conn, payload.facility_id)
             order = intelligence_engine.create_procurement_order(
                 conn,
                 facility_id=payload.facility_id,
