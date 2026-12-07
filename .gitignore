@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+data/*.db
+data/*.db-wal
+data/*.db-shm
+.venv/
+venv/
+.env
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Editor files
+.vscode/
+.idea/
+
+# Logs
+*.log
