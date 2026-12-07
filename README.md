@@ -12,11 +12,16 @@ integration.
 
 ## Live demo
 
-**[Open the live dashboard →](https://yes-strengths-communications-suite.trycloudflare.com)**
+### **[Open the live dashboard →](https://pharmacy-check.onrender.com)**
 
-The preview serves the current `main` build with the seeded demo dataset. It is a temporary
-session preview; for a permanent public URL, deploy the FastAPI app to a Python host or run it
-locally with the steps below.
+Permanent public deployment of this `main` branch (FastAPI + SQLite, seeded four-facility demo
+dataset), hosted on Render's free tier from the [`render.yaml`](render.yaml) blueprint in this repo.
+The free instance sleeps after ~15 minutes of inactivity, so the first request after a quiet spell
+can take 30–60 seconds to wake up.
+
+Demo data is stored in SQLite at `/tmp/pharmacy.db`, so the service re-seeds itself on every
+restart and `POST /api/demo/reset` restores the seeded dataset on demand. To deploy your own copy,
+use **New → Blueprint** in Render with this repository, or run the app locally with the steps below.
 
 ---
 
