@@ -201,8 +201,12 @@
   function labelTables() {
     document.querySelectorAll("table.data-table").forEach((table) => {
       if (table.hasAttribute("aria-label")) return;
-      const heading = table.closest(".panel")?.querySelector(".panel-title");
-      if (heading) table.setAttribute("aria-label", heading.textContent.trim());
+      // Prefer the panel title; fall back to the view heading for tables whose
+      // panel has no heading of its own (inventory, for example).
+      const panelTitle = table.closest(".panel")?.querySelector(".panel-title")?.textContent.trim();
+      const viewTitle = table.closest(".view")?.querySelector("h1")?.textContent.trim();
+      const label = panelTitle || viewTitle;
+      if (label) table.setAttribute("aria-label", label);
     });
   }
 
