@@ -180,7 +180,8 @@
     }
     if (heading && !heading.contains(document.activeElement)) {
       heading.setAttribute("tabindex", "-1");
-      heading.focus({ preventScroll: true });
+      // The section is only just display:block, so focus after the next paint.
+      window.requestAnimationFrame(() => heading.focus({ preventScroll: true }));
     }
   }
 
