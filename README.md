@@ -10,6 +10,14 @@ explains each recommendation with the inventory data behind it.
 All data is simulated. There are no paid APIs, no external services and no real hospital
 integration.
 
+## Live demo
+
+**[Open the live dashboard →](https://yes-strengths-communications-suite.trycloudflare.com)**
+
+The preview serves the current `main` build with the seeded demo dataset. It is a temporary
+session preview; for a permanent public URL, deploy the FastAPI app to a Python host or run it
+locally with the steps below.
+
 ---
 
 ## What the platform does
