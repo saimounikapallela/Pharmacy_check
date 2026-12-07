@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: pharmacy-check
+    runtime: python
+    plan: free
+    region: oregon
+    branch: main
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.6
+      - key: PHARMACY_DB_PATH
+        value: /tmp/pharmacy.db
