@@ -12,7 +12,7 @@
   --navy-700: #143a56;
 
   --teal-700: #0b7a70;
-  --teal-600: #0d9488;
+  --teal-600: #0b7a70; /* AA-safe for white text (5.2:1) */
   --teal-500: #12b3a4;
   --teal-400: #2dd4bf;
   --teal-100: #d8f6f0;
@@ -20,20 +20,20 @@
   --ink: #0c1c2c;
   --ink-2: #22394d;
   --muted: #5c7286;
-  --muted-2: #7d93a6;
+  --muted-2: #566c7f; /* 5.1:1 on paper, 5.5:1 on white */
 
   --paper: #f3f7fa;
   --white: #ffffff;
   --line: #e2eaf1;
   --line-strong: #d0dde8;
 
-  --danger: #d84548;
+  --danger: #b3262a; /* 5.7:1 on danger-soft, 6.5:1 on white */
   --danger-soft: #fdecec;
-  --warn: #c9821a;
+  --warn: #8a5a08; /* 5.4:1 on warn-soft */
   --warn-soft: #fdf4e3;
-  --good: #128a63;
+  --good: #0d6b4c; /* 5.8:1 on good-soft */
   --good-soft: #e2f6ee;
-  --info: #2d7cd0;
+  --info: #1f5c9e; /* 6:1 on info-soft */
   --info-soft: #e9f2fd;
 
   --radius-xl: 24px;
@@ -85,6 +85,43 @@ code {
 .align-right { text-align: right; }
 .full-width { width: 100%; }
 .hidden { display: none !important; }
+
+/* Visually hidden but available to screen readers (labels, chart data tables). */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -60px;
+  z-index: 300;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: var(--navy-900);
+  color: #ffffff;
+  font-family: var(--font-body);
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: var(--shadow-md);
+  transition: top 0.18s var(--ease);
+}
+
+.skip-link:focus {
+  top: 12px;
+  outline: 2px solid var(--teal-400);
+  outline-offset: 2px;
+}
 
 :focus-visible {
   outline: 2px solid var(--teal-500);
@@ -920,8 +957,8 @@ code {
 .btn-ghost-light:hover { background: rgba(255, 255, 255, 0.13); }
 
 .icon-btn {
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   display: grid;
   place-items: center;
   border-radius: 9px;

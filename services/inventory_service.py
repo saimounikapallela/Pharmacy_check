@@ -182,9 +182,15 @@ def stock_in(
     batch_number: str = "",
     lead_time_days: int = 5,
     min_stock_level: int = 25,
+    update_catalogue_rate: bool = False,
     today: date | None = None,
 ) -> dict[str, Any]:
-    """Add stock units from a scanned barcode + manual unit quantity."""
+    """Add stock units from a scanned barcode + manual unit quantity.
+
+    The batch keeps its own purchase rate. The catalogue rate is only changed when
+    ``update_catalogue_rate`` is passed explicitly, so a single delivery cannot
+    silently reprice the medicine for every facility and for historic valuation.
+    """
     if units <= 0:
         raise ValueError("Units must be greater than zero.")
     if units > config.MAX_ORDER_QUANTITY:
@@ -205,6 +211,7 @@ def stock_in(
 
     med = conn.execute("SELECT * FROM medicines WHERE barcode = ?", (barcode,)).fetchone()
     eff_rate = rate if rate is not None else parsed.get("rate")
+    rate_notice: str | None = None
 
     if med is None:
         eff_name = (name or parsed.get("name") or "").strip()
@@ -235,9 +242,15 @@ def stock_in(
     else:
         med_id = med["id"]
         med_name = med["name"]
-        final_rate = float(eff_rate) if (eff_rate is not None and eff_rate > 0) else float(med["unit_rate"])
-        if eff_rate is not None and eff_rate > 0 and abs(final_rate - float(med["unit_rate"])) > 1e-6:
+        catalogue_rate = float(med["unit_rate"])
+        final_rate = float(eff_rate) if (eff_rate is not None and eff_rate > 0) else catalogue_rate
+        if update_catalogue_rate and abs(final_rate - catalogue_rate) > 1e-6:
             conn.execute("UPDATE medicines SET unit_rate = ? WHERE id = ?", (final_rate, med_id))
+        elif abs(final_rate - catalogue_rate) > 1e-6:
+            rate_notice = (
+                f"Batch rate {final_rate:,.2f} differs from the catalogue rate "
+                f"{catalogue_rate:,.2f}; the catalogue price was left unchanged."
+            )
 
     eff_batch_no = (batch_number or "").strip()[:64] or f"B-{datetime.now().strftime('%y%m%d%H%M')}"
     existing_batch = conn.execute(
@@ -274,7 +287,7 @@ def stock_in(
     )
 
     days_left, status = classify_expiry(eff_expiry, today)
-    warnings: list[str] = []
+    warnings: list[str] = [rate_notice] if rate_notice else []
     if status == "expired":
         warnings.append(
             f"Batch {eff_batch_no} is already expired ({eff_expiry}) and will be quarantined from dispensing."
@@ -480,11 +493,10 @@ def get_inventory(
         if status_filter != "all":
             if status_filter == "expired" and expired_qty == 0:
                 continue
-            if status_filter == "expiring_soon" and not any(
-                b["expiry_status"] in ("critical", "warning") for b in med_batches
-            ):
+            # Filters match the badge the row will actually display.
+            if status_filter == "expiring_soon" and overall_status not in ("expiring_soon", "warning"):
                 continue
-            if status_filter == "low_stock" and usable_qty > med["min_stock_level"]:
+            if status_filter == "low_stock" and overall_status != "low_stock":
                 continue
             if status_filter == "healthy" and overall_status != "healthy":
                 continue

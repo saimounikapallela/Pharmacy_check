@@ -40,7 +40,7 @@ def get_facilities() -> dict:
 def add_facility(payload: FacilityCreateRequest) -> dict:
     """Register a new partner pharmacy/facility."""
     try:
-        with get_db() as conn:
+        with get_db(immediate=True) as conn:
             facility = network_service.create_facility(
                 conn,
                 name=payload.name,
@@ -82,7 +82,7 @@ def network_map() -> dict:
 def execute_transfer(payload: RedistributionExecuteRequest) -> dict:
     """Execute a stock transfer between two facilities."""
     try:
-        with get_db() as conn:
+        with get_db(immediate=True) as conn:
             return network_service.execute_redistribution(
                 conn,
                 from_facility_id=payload.from_facility_id,

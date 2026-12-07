@@ -14,6 +14,7 @@
   <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
   <svg class="icon-sprite" aria-hidden="true" focusable="false">
     <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
     <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8.4 12 3 3 8.4l9 5.4 9-5.4Z"/><path d="M3 8.4v7.2l9 5.4 9-5.4V8.4"/><path d="M12 13.8V21"/></symbol>
@@ -48,7 +49,7 @@
           <div class="brand-name">Pharmacy_check</div>
           <div class="brand-sub">Supply Intelligence OS</div>
         </div>
-        <button id="btn-close-sidebar" class="icon-btn mobile-only" aria-label="Close menu">
+        <button id="btn-close-sidebar" class="icon-btn mobile-only" aria-label="Close menu" aria-controls="sidebar" aria-expanded="true">
           <svg class="icon"><use href="#i-close"></use></svg>
         </button>
       </div>
@@ -114,7 +115,7 @@
     <div class="main-area">
       <header class="topbar">
         <div class="topbar-left">
-          <button id="btn-mobile-menu" class="icon-btn mobile-only" aria-label="Open navigation">
+          <button id="btn-mobile-menu" class="icon-btn mobile-only" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
             <svg class="icon"><use href="#i-menu"></use></svg>
           </button>
           <div class="facility-control">
@@ -139,9 +140,10 @@
         </div>
       </header>
 
-      <div id="toast-container" class="toast-container" aria-live="polite"></div>
+      <div id="toast-container" class="toast-container" aria-live="polite" role="status"></div>
+      <div id="view-announcer" class="sr-only" aria-live="polite" role="status"></div>
 
-      <main class="content">
+      <main class="content" id="main-content" tabindex="-1">
         <!-- 1. DASHBOARD -->
         <section id="view-dashboard" class="view active" aria-labelledby="dash-title">
           <div class="hero">
@@ -296,7 +298,8 @@
             </div>
             <div class="view-actions">
               <label class="search-field">
-                <svg class="icon"><use href="#i-search"></use></svg>
+                <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+                <span class="sr-only">Search medicine inventory</span>
                 <input type="text" id="inventory-search" class="text-input" placeholder="Search medicine, generic or barcode" autocomplete="off" />
               </label>
               <select id="inventory-filter" class="select-input" aria-label="Filter inventory by status">
@@ -321,13 +324,13 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Medicine &amp; FEFO batches</th>
-                    <th>Category</th>
-                    <th>Rate</th>
-                    <th>Usable stock</th>
-                    <th>Earliest expiry</th>
-                    <th>Status</th>
-                    <th class="align-right">Actions</th>
+                    <th scope="col">Medicine &amp; FEFO batches</th>
+                    <th scope="col">Category</th>
+                    <th scope="col">Rate</th>
+                    <th scope="col">Usable stock</th>
+                    <th scope="col">Earliest expiry</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="align-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="inventory-tbody"></tbody>
@@ -366,7 +369,7 @@
                   </div>
                 </div>
                 <div class="scan-input-row">
-                  <input type="text" id="in-barcode" class="text-input" placeholder="Scan or type barcode / CODE|NAME|RATE|EXPIRY" autocomplete="off" />
+                  <input type="text" id="in-barcode" class="text-input" placeholder="Scan or type barcode / CODE|NAME|RATE|EXPIRY" autocomplete="off" aria-label="Barcode or QR payload to receive" />
                   <button type="button" class="btn btn-outline btn-sm" id="btn-lookup-in">Lookup</button>
                   <button type="button" class="btn btn-outline btn-sm" id="btn-cam-in">Camera</button>
                 </div>
@@ -467,7 +470,7 @@
                   </div>
                 </div>
                 <div class="scan-input-row">
-                  <input type="text" id="out-barcode" class="text-input" placeholder="Scan or type barcode" autocomplete="off" />
+                  <input type="text" id="out-barcode" class="text-input" placeholder="Scan or type barcode" autocomplete="off" aria-label="Barcode to dispense" />
                   <button type="button" class="btn btn-outline btn-sm" id="btn-lookup-out">Check</button>
                   <button type="button" class="btn btn-outline btn-sm" id="btn-cam-out">Camera</button>
                 </div>
@@ -542,7 +545,7 @@
                   </div>
                 </div>
                 <div class="scan-input-row">
-                  <input type="text" id="hub-barcode" class="text-input" placeholder="Focus here for a USB scanner or type a barcode" autocomplete="off" />
+                  <input type="text" id="hub-barcode" class="text-input" placeholder="Focus here for a USB scanner or type a barcode" autocomplete="off" aria-label="Barcode or QR payload to look up" />
                   <button type="button" class="btn btn-primary btn-sm" id="btn-hub-lookup">Lookup</button>
                   <button type="button" class="btn btn-outline btn-sm" id="btn-cam-hub">Start camera</button>
                 </div>
@@ -625,14 +628,14 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Medicine &amp; batch</th>
-                    <th>Units</th>
-                    <th>Expiry</th>
-                    <th>Countdown</th>
-                    <th>Value at risk</th>
-                    <th>Status</th>
-                    <th>Recommended action</th>
-                    <th class="align-right">Quick action</th>
+                    <th scope="col">Medicine &amp; batch</th>
+                    <th scope="col">Units</th>
+                    <th scope="col">Expiry</th>
+                    <th scope="col">Countdown</th>
+                    <th scope="col">Value at risk</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Recommended action</th>
+                    <th scope="col" class="align-right">Quick action</th>
                   </tr>
                 </thead>
                 <tbody id="expiry-tbody"></tbody>
@@ -651,7 +654,8 @@
             </div>
             <div class="view-actions">
               <label class="search-field">
-                <svg class="icon"><use href="#i-search"></use></svg>
+                <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+                <span class="sr-only">Search medicine across facilities</span>
                 <input type="text" id="network-search" class="text-input" placeholder="Search medicine across facilities" autocomplete="off" />
               </label>
               <label class="checkbox-label">
@@ -699,11 +703,11 @@
               </div>
             </div>
             <form id="form-add-facility" class="inline-form">
-              <input type="text" id="fac-name" class="text-input" placeholder="Facility name" required />
-              <input type="text" id="fac-location" class="text-input" placeholder="Location / area" required />
-              <input type="number" step="0.1" min="0" id="fac-distance" class="text-input" placeholder="Distance (km)" value="5.0" required />
-              <input type="number" step="0.1" min="0.1" id="fac-hours" class="text-input" placeholder="Transport (hours)" value="0.5" required />
-              <input type="text" id="fac-contact" class="text-input" placeholder="Contact phone" />
+              <input type="text" id="fac-name" class="text-input" placeholder="Facility name" aria-label="Facility name" required />
+              <input type="text" id="fac-location" class="text-input" placeholder="Location / area" aria-label="Facility location" required />
+              <input type="number" step="0.1" min="0" id="fac-distance" class="text-input" placeholder="Distance (km)" aria-label="Distance in kilometres" value="5.0" required />
+              <input type="number" step="0.1" min="0.1" id="fac-hours" class="text-input" placeholder="Transport (hours)" aria-label="Transport time in hours" value="0.5" required />
+              <input type="text" id="fac-contact" class="text-input" placeholder="Contact phone" aria-label="Contact phone" />
               <button type="submit" class="btn btn-primary">Save facility</button>
             </form>
           </div>
@@ -720,13 +724,13 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Medicine</th>
-                    <th>Donor facility</th>
-                    <th>Receiver facility</th>
-                    <th>Quantity</th>
-                    <th>Distance / time</th>
-                    <th>Urgency &amp; rationale</th>
-                    <th class="align-right">Action</th>
+                    <th scope="col">Medicine</th>
+                    <th scope="col">Donor facility</th>
+                    <th scope="col">Receiver facility</th>
+                    <th scope="col">Quantity</th>
+                    <th scope="col">Distance / time</th>
+                    <th scope="col">Urgency &amp; rationale</th>
+                    <th scope="col" class="align-right">Action</th>
                   </tr>
                 </thead>
                 <tbody id="redistribution-recs-tbody"></tbody>
@@ -746,8 +750,8 @@
               <select id="tr-from" class="select-input" required aria-label="From facility"></select>
               <select id="tr-to" class="select-input" required aria-label="To facility"></select>
               <select id="tr-med" class="select-input" required aria-label="Medicine"></select>
-              <input type="number" min="1" id="tr-qty" class="text-input" placeholder="Quantity" value="10" required />
-              <input type="text" id="tr-reason" class="text-input" placeholder="Reason" value="Facility stock rebalance" />
+              <input type="number" min="1" id="tr-qty" class="text-input" placeholder="Quantity" aria-label="Transfer quantity" value="10" required />
+              <input type="text" id="tr-reason" class="text-input" placeholder="Reason" aria-label="Transfer reason" value="Facility stock rebalance" />
               <button type="submit" class="btn btn-primary">Execute transfer</button>
             </form>
           </section>
@@ -769,12 +773,12 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Timestamp</th>
-                    <th>Medicine</th>
-                    <th>From</th>
-                    <th>To</th>
-                    <th>Units</th>
-                    <th>Reason</th>
+                    <th scope="col">Timestamp</th>
+                    <th scope="col">Medicine</th>
+                    <th scope="col">From</th>
+                    <th scope="col">To</th>
+                    <th scope="col">Units</th>
+                    <th scope="col">Reason</th>
                   </tr>
                 </thead>
                 <tbody id="transfer-history-tbody"></tbody>
@@ -814,14 +818,14 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Medicine</th>
-                    <th>Cover</th>
-                    <th>Daily burn</th>
-                    <th>Lead time</th>
-                    <th>Suggested qty</th>
-                    <th>Est. cost</th>
-                    <th>Priority</th>
-                    <th class="align-right">Action</th>
+                    <th scope="col">Medicine</th>
+                    <th scope="col">Cover</th>
+                    <th scope="col">Daily burn</th>
+                    <th scope="col">Lead time</th>
+                    <th scope="col">Suggested qty</th>
+                    <th scope="col">Est. cost</th>
+                    <th scope="col">Priority</th>
+                    <th scope="col" class="align-right">Action</th>
                   </tr>
                 </thead>
                 <tbody id="proc-buy-tbody"></tbody>
@@ -842,11 +846,11 @@
                 <table class="data-table">
                   <thead>
                     <tr>
-                      <th>Medicine</th>
-                      <th>Sold 30d</th>
-                      <th>Stock</th>
-                      <th>Cover</th>
-                      <th>Advisory</th>
+                      <th scope="col">Medicine</th>
+                      <th scope="col">Sold 30d</th>
+                      <th scope="col">Stock</th>
+                      <th scope="col">Cover</th>
+                      <th scope="col">Advisory</th>
                     </tr>
                   </thead>
                   <tbody id="proc-least-tbody"></tbody>
@@ -866,11 +870,11 @@
                 <table class="data-table">
                   <thead>
                     <tr>
-                      <th>Date</th>
-                      <th>Medicine</th>
-                      <th>Qty</th>
-                      <th>Cost</th>
-                      <th>Status</th>
+                      <th scope="col">Date</th>
+                      <th scope="col">Medicine</th>
+                      <th scope="col">Qty</th>
+                      <th scope="col">Cost</th>
+                      <th scope="col">Status</th>
                     </tr>
                   </thead>
                   <tbody id="proc-orders-tbody"></tbody>
@@ -924,14 +928,14 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Medicine</th>
-                    <th>Usable stock</th>
-                    <th>Daily burn</th>
-                    <th>Demand tier</th>
-                    <th>Cover</th>
-                    <th>Predicted stockout</th>
-                    <th>Risk</th>
-                    <th>Backup facilities</th>
+                    <th scope="col">Medicine</th>
+                    <th scope="col">Usable stock</th>
+                    <th scope="col">Daily burn</th>
+                    <th scope="col">Demand tier</th>
+                    <th scope="col">Cover</th>
+                    <th scope="col">Predicted stockout</th>
+                    <th scope="col">Risk</th>
+                    <th scope="col">Backup facilities</th>
                   </tr>
                 </thead>
                 <tbody id="intel-stockout-tbody"></tbody>

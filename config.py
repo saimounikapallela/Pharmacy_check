@@ -37,6 +37,20 @@ MAX_NOTES_LENGTH = 240
 MAX_BARCODE_LENGTH = 200
 MAX_ORDER_QUANTITY = 100_000
 
+# Operational security settings (safe defaults; override per deployment)
+ENABLE_API_DOCS = os.environ.get("PHARMACY_ENABLE_DOCS", "").strip().lower() in {"1", "true", "yes"}
+DEMO_RESET_TOKEN = os.environ.get("PHARMACY_DEMO_RESET_TOKEN", "").strip()
+RATE_LIMIT_WRITE_PER_MINUTE = int(os.environ.get("PHARMACY_WRITE_RATE_LIMIT", "60"))
+
+# Demand model weights (7-day velocity is weighted higher than the 30-day average)
+DEMAND_WEIGHT_7D = 0.6
+DEMAND_WEIGHT_30D = 0.4
+
+# Without dispensing history, cover is reported with this sentinel day count.
+NO_DEMAND_DAYS_SENTINEL = 999
+# Stockout dates further out than this horizon are not shown as a real date.
+MAX_STOCKOUT_PROJECTION_DAYS = 365
+
 # Inventory quick filters exposed by the UI/API
 INVENTORY_STATUS_FILTERS = ("all", "expired", "expiring_soon", "low_stock", "healthy")
 

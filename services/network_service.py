@@ -138,20 +138,27 @@ def search_network(
     """Search medicines across all facilities so urgent needs can be sourced elsewhere."""
     ref_today = today or date.today()
     today_str = ref_today.isoformat()
-    q = f"%{query.strip()[: config.MAX_SEARCH_LENGTH]}%"
+    search_text = query.strip()[: config.MAX_SEARCH_LENGTH]
 
-    meds = conn.execute(
-        """
-        SELECT * FROM medicines
-        WHERE ? = '%%'
-           OR LOWER(name) LIKE LOWER(?)
-           OR LOWER(generic_name) LIKE LOWER(?)
-           OR LOWER(barcode) LIKE LOWER(?)
-           OR LOWER(category) LIKE LOWER(?)
-        ORDER BY name ASC
-        """,
-        (q, q, q, q, q),
-    ).fetchall()
+    if search_text:
+        # Escape LIKE metacharacters so user input cannot act as a wildcard.
+        escaped = (
+            search_text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        )
+        pattern = f"%{escaped}%"
+        meds = conn.execute(
+            """
+            SELECT * FROM medicines
+            WHERE LOWER(name) LIKE LOWER(?) ESCAPE '\\'
+               OR LOWER(generic_name) LIKE LOWER(?) ESCAPE '\\'
+               OR LOWER(barcode) LIKE LOWER(?) ESCAPE '\\'
+               OR LOWER(category) LIKE LOWER(?) ESCAPE '\\'
+            ORDER BY name ASC
+            """,
+            (pattern, pattern, pattern, pattern),
+        ).fetchall()
+    else:
+        meds = conn.execute("SELECT * FROM medicines ORDER BY name ASC").fetchall()
 
     facilities = conn.execute(
         "SELECT * FROM facilities ORDER BY is_primary DESC, distance_km ASC"

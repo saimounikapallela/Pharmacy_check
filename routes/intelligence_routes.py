@@ -88,7 +88,7 @@ def intelligence_summary(facility_id: int = Query(1, ge=1)) -> dict:
 def create_procurement(payload: ProcurementCreateRequest) -> dict:
     """Save an approved purchase order to SQLite."""
     try:
-        with get_db() as conn:
+        with get_db(immediate=True) as conn:
             require_facility(conn, payload.facility_id)
             order = intelligence_engine.create_procurement_order(
                 conn,

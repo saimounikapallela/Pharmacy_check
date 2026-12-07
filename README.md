@@ -185,6 +185,25 @@ Optional environment variables:
 | --- | --- | --- |
 | `PHARMACY_DB_PATH` | `data/pharmacy.db` | SQLite database location |
 | `PHARMACY_CURRENCY` | `₹` | Display currency for simulated prices |
+| `PHARMACY_ENABLE_DOCS` | off | Serve `/docs`, `/redoc` and `/openapi.json` |
+| `PHARMACY_DEMO_RESET_TOKEN` | unset | Require `X-Demo-Token` on `POST /api/demo/reset` |
+| `PHARMACY_WRITE_RATE_LIMIT` | `60` | Max writes per minute per client and path (`0` disables) |
+| `LOG_LEVEL` | `WARNING` | Root log level; application logs stay at `INFO` |
+
+## Security posture
+
+- Every response carries CSP, `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`
+  and `Permissions-Policy`; `/api/*` responses are `no-store`.
+- Writes (`POST`-style) reject cross-site `Origin`/`Sec-Fetch-Site` values and are throttled.
+- API documentation is off by default and enabled per deployment with `PHARMACY_ENABLE_DOCS=1`.
+- A stock-in no longer changes the catalogue price unless `update_catalogue_rate` is sent, so
+  delivery rates cannot silently revalue existing stock.
+- Stock mutations run under `BEGIN IMMEDIATE`; conflicting writes return `409` instead of `503`.
+- SQLite errors return a generic `503` message — no tracebacks or connection details reach clients.
+- `X-Frame-Options: DENY` means the app cannot be embedded in an iframe; open the URL directly.
+
+A full audit of the defects found and fixed, with the measurements behind each item, is in
+[`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md).
 
 ## Tests
 
@@ -192,15 +211,22 @@ Optional environment variables:
 python -m unittest discover -s tests -v
 ```
 
-The suite covers expiry classification boundaries, barcode registration, stock-in validation,
-FEFO dispensing and expired-stock blocking, inventory filters and error contracts, dashboard KPI
-invariants, value-at-risk consistency, redistribution invariants, facility health and map
-contracts, procurement persistence, duplicate-facility rejection and the demo-reset ID regression.
+The suite (25 tests) covers expiry classification boundaries, barcode registration, stock-in
+validation, FEFO dispensing and expired-stock blocking, inventory filters and error contracts,
+dashboard KPI invariants, value-at-risk consistency, redistribution invariants, facility health and
+map contracts, procurement persistence, duplicate-facility rejection, the demo-reset ID regression,
+catalogue-pricing regressions, filter/badge consistency, LIKE-wildcard escaping, degraded health,
+security headers, docs gating, cross-site write rejection, transfer validation, concurrent
+double-spend and the write rate limiter.
 
 ## Notes and limitations
 
 - Data is simulated and prices are illustrative; the currency label is configurable.
-- Authentication and multi-user roles are out of scope for this hackathon build.
+- Authentication and multi-user roles are out of scope for this hackathon build; the demo-reset
+  token and write throttling are the interim controls on mutating endpoints.
+- Inventory and stockout tables render every matching row; API-level pagination is the next step
+  when the catalogue grows beyond the seeded 12 medicines.
+- Requirements use lower bounds only. A hash-pinned lockfile is recommended before production use.
 - Camera scanning requires HTTPS or localhost; USB keyboard-wedge scanners work everywhere.
 - Chart.js is vendored for offline use; the camera library and web fonts load from public CDNs,
   and charts fall back to readable HTML if Chart.js cannot load.

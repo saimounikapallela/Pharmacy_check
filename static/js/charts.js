@@ -42,6 +42,40 @@ window.PharmacyCharts = (() => {
     },
   };
 
+  const svgEscape = (value) =>
+    String(value ?? "").replace(/[&<>"']/g, (ch) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch])
+    );
+
+  // Canvas charts are opaque to assistive tech, so mirror each dataset into a
+  // visually hidden table that screen readers can traverse.
+  function renderA11yTable(canvasId, caption, rows) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas || !canvas.parentElement || !rows.length) return;
+    const tableId = `${canvasId}-a11y`;
+    let table = document.getElementById(tableId);
+    if (!table) {
+      table = document.createElement("table");
+      table.id = tableId;
+      table.className = "sr-only";
+      canvas.parentElement.appendChild(table);
+    }
+    table.innerHTML =
+      `<caption>${svgEscape(caption)}</caption>` +
+      rows
+        .map((row, rowIndex) => {
+          const cells = row
+            .map((cell) =>
+              rowIndex === 0
+                ? `<th scope="col">${svgEscape(cell)}</th>`
+                : `<td>${svgEscape(cell)}</td>`
+            )
+            .join("");
+          return `<tr>${cells}</tr>`;
+        })
+        .join("");
+  }
+
   let configured = false;
 
   function configureDefaults() {
@@ -151,6 +185,31 @@ window.PharmacyCharts = (() => {
     const timeline = chartsData.expiry_timeline || { labels: [], values: [] };
     const trend = chartsData.consumption_trend || { labels: [], values: [] };
     const comparison = chartsData.demand_comparison || { high_demand: [], least_bought: [] };
+
+    renderA11yTable("chart-expiry-pie", "Expiry status mix (units)", [
+      ["Expiry status", "Units"],
+      ...expiry.labels.map((label, index) => [label, expiry.values[index] ?? 0]),
+    ]);
+    renderA11yTable("chart-demand-pie", "Demand classification (medicines)", [
+      ["Demand tier", "Medicines"],
+      ...demand.labels.map((label, index) => [label, demand.values[index] ?? 0]),
+    ]);
+    renderA11yTable("chart-expiry-timeline", "Units by expiry window", [
+      ["Expiry window", "Units"],
+      ...timeline.labels.map((label, index) => [label, timeline.values[index] ?? 0]),
+    ]);
+    renderA11yTable("chart-trend", "14-day consumption trend", [
+      ["Day", "Units dispensed"],
+      ...trend.labels.map((label, index) => [label, trend.values[index] ?? 0]),
+    ]);
+    renderA11yTable("chart-demand-bar", "High movers and least-bought medicines", [
+      ["Medicine", "30-day units sold", "Current usable stock"],
+      ...[...comparison.high_demand, ...comparison.least_bought].map((item) => [
+        item.name,
+        item.sold_30d,
+        item.usable_units,
+      ]),
+    ]);
 
     if (Chart === undefined) {
       showFallback("chart-expiry-pie", expiry.labels, expiry.values, [
@@ -320,6 +379,10 @@ window.PharmacyCharts = (() => {
   function renderExpiryHorizon(labels, values, colors) {
     const Chart = window.Chart;
     configureDefaults();
+    renderA11yTable("chart-expiry-horizon", "At-risk units by expiry window", [
+      ["Expiry window", "Units"],
+      ...labels.map((label, index) => [label, values[index] ?? 0]),
+    ]);
     if (Chart === undefined) {
       showFallback("chart-expiry-horizon", labels, values, colors);
       return;
@@ -372,6 +435,21 @@ window.PharmacyCharts = (() => {
       );
       return;
     }
+
+    renderA11yTable("chart-intel-risk", "Stockout risk distribution (SKUs)", [
+      ["Risk band", "Medicines"],
+      ...riskLabels.map((label, index) => [label, riskValues[index] ?? 0]),
+    ]);
+    renderA11yTable("chart-intel-cover", "Days of stock cover versus supplier lead time", [
+      ["Medicine", "Days of cover", "Supplier lead time (days)"],
+      ...stockoutItems
+        .slice(0, 7)
+        .map((item) => [
+          item.medicine_name,
+          item.days_remaining >= 999 ? "no demand" : item.days_remaining,
+          item.lead_time_days,
+        ]),
+    ]);
 
     destroyIfExists("intelRisk");
     const riskCanvas = document.getElementById("chart-intel-risk");

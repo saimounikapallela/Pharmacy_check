@@ -12,6 +12,7 @@
     facilities: [],
     expiryCache: [],
     networkMapData: null,
+    catalogue: null, // { ts, items } — shared dropdown source, invalidated on writes
     today: "",
     activeView: "dashboard",
     currency: "₹",
@@ -150,23 +151,58 @@
     };
   }
 
-  function toggleMobileSidebar(open) {
-    $("sidebar")?.classList.toggle("open", open);
-    $("sidebar-backdrop")?.classList.toggle("hidden", !open);
-  }
+
 
   async function switchView(viewName, options = {}) {
     await Scanner.stopCamera();
     toggleMobileSidebar(false);
     state.activeView = viewName;
     document.querySelectorAll(".nav-item").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.view === viewName);
+      const isActive = btn.dataset.view === viewName;
+      btn.classList.toggle("active", isActive);
+      if (isActive) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
     });
+    announceView(viewName);
     document.querySelectorAll(".view").forEach((section) => {
       section.classList.toggle("active", section.id === `view-${viewName}`);
     });
     window.scrollTo({ top: 0, behavior: REDUCE_MOTION ? "auto" : "smooth" });
     await refreshActiveView(options);
+  }
+
+  function announceView(viewName) {
+    const section = document.getElementById(`view-${viewName}`);
+    const heading = section?.querySelector("h1");
+    const announcer = $("view-announcer");
+    if (announcer && heading) {
+      announcer.textContent = `${heading.textContent.trim()} view loaded.`;
+    }
+    if (heading && !heading.contains(document.activeElement)) {
+      heading.setAttribute("tabindex", "-1");
+      heading.focus({ preventScroll: true });
+    }
+  }
+
+  function toggleMobileSidebar(open) {
+    const sidebar = $("sidebar");
+    const backdrop = $("sidebar-backdrop");
+    const menuBtn = $("btn-mobile-menu");
+    sidebar?.classList.toggle("open", open);
+    backdrop?.classList.toggle("hidden", !open);
+    menuBtn?.setAttribute("aria-expanded", open ? "true" : "false");
+    if (sidebar) {
+      // Keep the off-canvas menu out of the tab order while it is closed on small screens.
+      sidebar.inert = window.matchMedia("(max-width: 1024px)").matches ? !open : false;
+    }
+  }
+
+  function labelTables() {
+    document.querySelectorAll("table.data-table").forEach((table) => {
+      if (table.hasAttribute("aria-label")) return;
+      const heading = table.closest(".panel")?.querySelector(".panel-title");
+      if (heading) table.setAttribute("aria-label", heading.textContent.trim());
+    });
   }
 
   async function refreshActiveView(options = {}) {
@@ -244,9 +280,18 @@
       .join("");
   }
 
-  async function loadCatalogItems() {
+  async function loadCatalogItems(force = false) {
+    const now = Date.now();
+    if (!force && state.catalogue && now - state.catalogue.ts < 20000) {
+      return state.catalogue.items;
+    }
     const inventory = await API.getInventory(state.facilityId, "", "all");
-    return inventory.items || [];
+    state.catalogue = { ts: now, items: inventory.items || [] };
+    return state.catalogue.items;
+  }
+
+  function invalidateCatalogue() {
+    state.catalogue = null;
   }
 
   /* ---------- Dashboard ---------- */
@@ -1679,6 +1724,9 @@
 
   async function init() {
     bindEvents();
+    labelTables();
+    toggleMobileSidebar(false);
+    document.addEventListener("pharmacy:write", invalidateCatalogue);
     await loadFacilities();
     await loadDashboard();
   }

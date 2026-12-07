@@ -11,6 +11,10 @@ window.PharmacyAPI = (() => {
     }
 
     const payload = await response.json().catch(() => ({}));
+    if (response.ok && options.method && options.method !== "GET") {
+      // Tell the UI that cached dropdown data is stale after a successful write.
+      document.dispatchEvent(new CustomEvent("pharmacy:write"));
+    }
     if (!response.ok) {
       const detail = payload.detail;
       const message = Array.isArray(detail)

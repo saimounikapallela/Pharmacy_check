@@ -1,8 +1,11 @@
 """Inventory, barcode lookup, stock-in, and stock-out API endpoints."""
 
 from datetime import date
+import secrets
+import sqlite3
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 import config
@@ -26,6 +29,8 @@ class StockInRequest(BaseModel):
     batch_number: str = Field(default="", max_length=64)
     lead_time_days: int = Field(default=5, ge=1, le=60)
     min_stock_level: int = Field(default=25, ge=1, le=100_000)
+    # Explicit opt-in: a stock-in does not silently reprice the catalogue item.
+    update_catalogue_rate: bool = Field(default=False)
 
 
 class StockOutRequest(BaseModel):
@@ -36,9 +41,23 @@ class StockOutRequest(BaseModel):
 
 
 @router.get("/health")
-def health_check() -> dict:
-    """Return service status, server date, currency and active thresholds."""
-    return {
+def health_check() -> JSONResponse:
+    """Return service status plus a real database probe, date, currency and thresholds."""
+    try:
+        with get_db() as conn:
+            conn.execute("SELECT 1 FROM facilities LIMIT 1").fetchone()
+    except sqlite3.Error:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "degraded",
+                "app": config.APP_NAME,
+                "version": config.APP_VERSION,
+                "detail": "The inventory database is not reachable.",
+            },
+        )
+
+    return JSONResponse(content={
         "status": "ok",
         "today": date.today().isoformat(),
         "app": config.APP_NAME,
@@ -52,7 +71,7 @@ def health_check() -> dict:
             "stockout_watch_days": config.STOCKOUT_WATCH_DAYS,
             "target_coverage_days": config.TARGET_COVERAGE_DAYS,
         },
-    }
+    })
 
 
 @router.get("/inventory")
@@ -91,7 +110,7 @@ def barcode_lookup(raw_barcode: str, facility_id: int = Query(1, ge=1)) -> dict:
 def api_stock_in(payload: StockInRequest) -> dict:
     """Record incoming medicine units via barcode scan + manual units input."""
     try:
-        with get_db() as conn:
+        with get_db(immediate=True) as conn:
             require_facility(conn, payload.facility_id)
             return inventory_service.stock_in(
                 conn,
@@ -106,6 +125,7 @@ def api_stock_in(payload: StockInRequest) -> dict:
                 batch_number=payload.batch_number,
                 lead_time_days=payload.lead_time_days,
                 min_stock_level=payload.min_stock_level,
+                update_catalogue_rate=payload.update_catalogue_rate,
             )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -115,7 +135,7 @@ def api_stock_in(payload: StockInRequest) -> dict:
 def api_stock_out(payload: StockOutRequest) -> dict:
     """Dispense/sell medicine units via barcode scan with FEFO & expiry alerts."""
     try:
-        with get_db() as conn:
+        with get_db(immediate=True) as conn:
             require_facility(conn, payload.facility_id)
             return inventory_service.stock_out(
                 conn,
@@ -131,8 +151,19 @@ def api_stock_out(payload: StockOutRequest) -> dict:
 
 
 @router.post("/demo/reset")
-def reset_demo() -> dict:
-    """Restore the pre-seeded multi-shop demo dataset."""
+def reset_demo(x_demo_token: str | None = Header(default=None, alias="X-Demo-Token")) -> dict:
+    """Restore the pre-seeded multi-shop demo dataset.
+
+    When ``PHARMACY_DEMO_RESET_TOKEN`` is configured, the caller must present the
+    matching ``X-Demo-Token`` header; public demo deployments can leave it unset.
+    """
+    if config.DEMO_RESET_TOKEN and not secrets.compare_digest(
+        x_demo_token or "", config.DEMO_RESET_TOKEN
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="A demo reset token is required for this deployment.",
+        )
     seed_database(force_reset=True)
     return {
         "status": "ok",

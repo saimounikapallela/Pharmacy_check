@@ -44,11 +44,11 @@ def _risk_assessment(
         # Projections beyond a year are not operationally meaningful.
         predicted_stockout = (
             (today + timedelta(days=int(math.floor(days_remaining)))).isoformat()
-            if days_remaining <= 365
+            if days_remaining <= config.MAX_STOCKOUT_PROJECTION_DAYS
             else None
         )
     else:
-        days_remaining = 999.0
+        days_remaining = float(config.NO_DEMAND_DAYS_SENTINEL)
         predicted_stockout = None
 
     if usable_units == 0:
@@ -108,8 +108,8 @@ def _compute_facility_medicine_metrics(
         """
         SELECT facility_id,
                medicine_id,
-               SUM(CASE WHEN substr(created_at, 1, 10) >= ? THEN quantity ELSE 0 END) AS sold_30d,
-               SUM(CASE WHEN substr(created_at, 1, 10) >= ? THEN quantity ELSE 0 END) AS sold_7d
+               SUM(CASE WHEN created_at >= ? THEN quantity ELSE 0 END) AS sold_30d,
+               SUM(CASE WHEN created_at >= ? THEN quantity ELSE 0 END) AS sold_7d
         FROM stock_movements
         WHERE movement_type = 'OUT'
         GROUP BY facility_id, medicine_id
@@ -132,7 +132,9 @@ def _compute_facility_medicine_metrics(
             sold_7d = int(sale["sold_7d"] or 0)
             avg_30d = sold_30d / 30.0
             avg_7d = sold_7d / 7.0
-            daily_burn = round(0.6 * avg_7d + 0.4 * avg_30d, 2)
+            daily_burn = round(
+                config.DEMAND_WEIGHT_7D * avg_7d + config.DEMAND_WEIGHT_30D * avg_30d, 2
+            )
 
             if daily_burn >= 4.0:
                 demand_tier = "High Demand"
@@ -733,7 +735,7 @@ def get_dashboard_summary(
         """
         SELECT substr(created_at, 1, 10) AS day, SUM(quantity) AS units_sold
         FROM stock_movements
-        WHERE facility_id = ? AND movement_type = 'OUT' AND substr(created_at, 1, 10) >= ?
+        WHERE facility_id = ? AND movement_type = 'OUT' AND created_at >= ?
         GROUP BY substr(created_at, 1, 10)
         ORDER BY day ASC
         """,

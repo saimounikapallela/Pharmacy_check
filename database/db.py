@@ -8,7 +8,7 @@ from typing import Iterator
 
 import config
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def get_db_path() -> Path:
@@ -30,10 +30,16 @@ def connect(db_path: Path | None = None) -> sqlite3.Connection:
 
 
 @contextmanager
-def get_db(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
-    """Context manager yielding a transactional SQLite connection."""
+def get_db(db_path: Path | None = None, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
+    """Context manager yielding a transactional SQLite connection.
+
+    ``immediate=True`` takes the write lock up front, so stock mutations read and
+    write under one lock instead of racing another request between the two.
+    """
     conn = connect(db_path)
     try:
+        if immediate:
+            conn.execute("BEGIN IMMEDIATE")
         yield conn
         conn.commit()
     except Exception:
@@ -149,6 +155,12 @@ CREATE INDEX IF NOT EXISTS idx_movements_facility_date ON stock_movements(facili
 CREATE INDEX IF NOT EXISTS idx_movements_medicine_date ON stock_movements(medicine_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_medicines_barcode ON medicines(barcode);
 CREATE INDEX IF NOT EXISTS idx_redistribution_created ON redistribution_orders(created_at);
+CREATE INDEX IF NOT EXISTS idx_redistribution_medicine ON redistribution_orders(medicine_id);
+CREATE INDEX IF NOT EXISTS idx_batches_facility_expiry ON batches(facility_id, expiry_date);
+CREATE INDEX IF NOT EXISTS idx_batches_medicine_expiry ON batches(medicine_id, expiry_date);
+CREATE INDEX IF NOT EXISTS idx_movements_type_fac_med_date
+    ON stock_movements(movement_type, facility_id, medicine_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_procurement_facility ON procurement_orders(facility_id, created_at);
 """
 
 

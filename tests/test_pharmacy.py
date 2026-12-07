@@ -3,8 +3,10 @@
 import asyncio
 from datetime import date, timedelta
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 
 import httpx
@@ -15,8 +17,10 @@ if str(ROOT) not in sys.path:
 
 import config  # noqa: E402
 from app import create_app  # noqa: E402
+from database.db import get_db  # noqa: E402
 from database.seed import seed_database  # noqa: E402
 from services.inventory_service import classify_expiry  # noqa: E402
+from services.network_service import execute_redistribution  # noqa: E402
 
 
 class PharmacyCheckTestCase(unittest.TestCase):
@@ -418,6 +422,240 @@ class PharmacyCheckTestCase(unittest.TestCase):
         # Regression: the old seed left AUTOINCREMENT offsets, so facility 1 disappeared.
         dashboard = self.request("GET", "/api/dashboard?facility_id=1")
         self.assertEqual(dashboard.status_code, 200)
+
+
+    def test_stock_in_does_not_silently_reprice_catalogue(self) -> None:
+        """A delivery at a different rate keeps the batch price but not the catalogue."""
+        with get_db() as conn:
+            before = conn.execute(
+                "SELECT unit_rate FROM medicines WHERE barcode = ?", ("8901234560011",)
+            ).fetchone()[0]
+
+        res = self.request(
+            "POST",
+            "/api/stock-in",
+            json={
+                "facility_id": 1,
+                "barcode": "8901234560011",
+                "units": 3,
+                "rate": 99.99,
+                "expiry_date": (date.today() + timedelta(days=400)).isoformat(),
+                "batch_number": "RATE-1",
+            },
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertTrue(any("catalogue rate" in w for w in res.json()["warnings"]))
+
+        with get_db() as conn:
+            after = conn.execute(
+                "SELECT unit_rate FROM medicines WHERE barcode = ?", ("8901234560011",)
+            ).fetchone()[0]
+            batch_rate = conn.execute(
+                "SELECT purchase_rate FROM batches WHERE batch_number = 'RATE-1'"
+            ).fetchone()[0]
+        self.assertEqual(before, after, "catalogue rate must not change on stock-in")
+        self.assertAlmostEqual(batch_rate, 99.99, places=2)
+
+        opted_in = self.request(
+            "POST",
+            "/api/stock-in",
+            json={
+                "facility_id": 1,
+                "barcode": "8901234560011",
+                "units": 1,
+                "rate": 3.25,
+                "update_catalogue_rate": True,
+                "expiry_date": (date.today() + timedelta(days=400)).isoformat(),
+                "batch_number": "RATE-2",
+            },
+        )
+        self.assertEqual(opted_in.status_code, 200, opted_in.text)
+        with get_db() as conn:
+            explicit = conn.execute(
+                "SELECT unit_rate FROM medicines WHERE barcode = ?", ("8901234560011",)
+            ).fetchone()[0]
+        self.assertAlmostEqual(explicit, 3.25, places=2)
+
+    def test_inventory_filters_match_displayed_status(self) -> None:
+        """Every row inside a filter carries a badge that belongs to that filter."""
+        expiring = self.request("GET", "/api/inventory?facility_id=1&status=expiring_soon").json()[
+            "items"
+        ]
+        self.assertTrue(expiring)
+        for item in expiring:
+            self.assertIn(item["overall_status"], ("expiring_soon", "warning"), item["name"])
+
+        low = self.request("GET", "/api/inventory?facility_id=1&status=low_stock").json()["items"]
+        self.assertTrue(low)
+        for item in low:
+            self.assertEqual(item["overall_status"], "low_stock", item["name"])
+
+    def test_network_search_escapes_like_wildcards(self) -> None:
+        """User input cannot act as a SQL LIKE wildcard."""
+        wildcard = self.request("GET", "/api/network/search?query=%25&facility_id=1")
+        self.assertEqual(wildcard.status_code, 200)
+        self.assertEqual(wildcard.json()["count"], 0)
+
+        underscore = self.request("GET", "/api/network/search?query=_&facility_id=1")
+        self.assertEqual(underscore.status_code, 200)
+        self.assertEqual(underscore.json()["count"], 0)
+
+        real = self.request("GET", "/api/network/search?query=Para&facility_id=1")
+        self.assertEqual(real.json()["count"], 1)
+
+    def test_health_reports_degraded_when_database_is_unreadable(self) -> None:
+        broken = Path(self.tmp_dir.name) / "not-a-db.db"
+        broken.write_bytes(b"this is not a sqlite database")
+        original = config.DB_PATH
+        config.DB_PATH = broken
+        try:
+            res = self.request("GET", "/api/health")
+        finally:
+            config.DB_PATH = original
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(res.json()["status"], "degraded")
+
+    def test_security_headers_docs_gating_and_cross_site_writes(self) -> None:
+        ok = self.request("GET", "/api/health")
+        self.assertEqual(ok.headers.get("x-content-type-options"), "nosniff")
+        self.assertEqual(ok.headers.get("referrer-policy"), "strict-origin-when-cross-origin")
+        self.assertIn("frame-ancestors 'none'", ok.headers.get("content-security-policy", ""))
+        self.assertEqual(ok.headers.get("cache-control"), "no-store")
+
+        # API docs stay off unless PHARMACY_ENABLE_DOCS is set for a deployment.
+        self.assertEqual(self.request("GET", "/docs").status_code, 404)
+        self.assertEqual(self.request("GET", "/openapi.json").status_code, 404)
+
+        cross_site = self.request(
+            "POST",
+            "/api/stock-in",
+            json={
+                "facility_id": 1,
+                "barcode": "8901234560011",
+                "units": 1,
+                "expiry_date": (date.today() + timedelta(days=60)).isoformat(),
+            },
+            headers={"Origin": "https://evil.example"},
+        )
+        self.assertEqual(cross_site.status_code, 403)
+        self.assertIn("Cross-site", cross_site.json()["detail"])
+
+    def test_transfer_validation_leaves_stock_untouched(self) -> None:
+        with get_db() as conn:
+            med_id = conn.execute(
+                "SELECT id FROM medicines WHERE name = 'Paracetamol 650mg'"
+            ).fetchone()[0]
+            before = conn.execute(
+                "SELECT COALESCE(SUM(quantity), 0) FROM batches WHERE facility_id = 2 AND medicine_id = ?",
+                (med_id,),
+            ).fetchone()[0]
+
+        unknown = self.request(
+            "POST",
+            "/api/redistribution/execute",
+            json={"from_facility_id": 999, "to_facility_id": 1, "medicine_id": med_id, "quantity": 1},
+        )
+        self.assertEqual(unknown.status_code, 404)
+
+        same = self.request(
+            "POST",
+            "/api/redistribution/execute",
+            json={"from_facility_id": 2, "to_facility_id": 2, "medicine_id": med_id, "quantity": 1},
+        )
+        self.assertEqual(same.status_code, 400)
+
+        too_many = self.request(
+            "POST",
+            "/api/redistribution/execute",
+            json={
+                "from_facility_id": 2,
+                "to_facility_id": 1,
+                "medicine_id": med_id,
+                "quantity": before + 50,
+            },
+        )
+        self.assertEqual(too_many.status_code, 400)
+
+        with get_db() as conn:
+            after = conn.execute(
+                "SELECT COALESCE(SUM(quantity), 0) FROM batches WHERE facility_id = 2 AND medicine_id = ?",
+                (med_id,),
+            ).fetchone()[0]
+            orders = conn.execute(
+                "SELECT COUNT(*) FROM redistribution_orders WHERE medicine_id = ?", (med_id,)
+            ).fetchone()[0]
+        self.assertEqual(before, after, "rejected transfers must not move stock")
+        self.assertEqual(orders, 0)
+
+    def test_concurrent_transfers_cannot_over_withdraw(self) -> None:
+        """Two simultaneous transfers of the same surplus never exceed it."""
+        with get_db() as conn:
+            med_id = conn.execute(
+                "SELECT id FROM medicines WHERE name = 'Paracetamol 650mg'"
+            ).fetchone()[0]
+            available = conn.execute(
+                """
+                SELECT COALESCE(SUM(quantity), 0) FROM batches
+                WHERE facility_id = 2 AND medicine_id = ? AND quantity > 0 AND expiry_date >= ?
+                """,
+                (med_id, date.today().isoformat()),
+            ).fetchone()[0]
+        self.assertGreater(available, 0)
+
+        outcomes: list[str] = []
+
+        def attempt(tag: int) -> None:
+            try:
+                with get_db(immediate=True) as conn:
+                    execute_redistribution(
+                        conn,
+                        from_facility_id=2,
+                        to_facility_id=1,
+                        medicine_id=med_id,
+                        quantity=available,
+                        reason=f"concurrency test {tag}",
+                    )
+                outcomes.append("ok")
+            except (ValueError, sqlite3.Error):
+                outcomes.append("rejected")
+
+        threads = [threading.Thread(target=attempt, args=(index,)) for index in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+
+        with get_db() as conn:
+            moved = conn.execute(
+                "SELECT COALESCE(SUM(quantity), 0) FROM redistribution_orders WHERE medicine_id = ?",
+                (med_id,),
+            ).fetchone()[0]
+            negatives = conn.execute(
+                "SELECT COUNT(*) FROM batches WHERE quantity < 0"
+            ).fetchone()[0]
+        self.assertLessEqual(moved, available, "transfers must not exceed the surplus")
+        self.assertEqual(negatives, 0)
+        self.assertEqual(outcomes.count("ok"), 1)
+
+    def test_write_rate_limit_returns_429(self) -> None:
+        original = config.RATE_LIMIT_WRITE_PER_MINUTE
+        config.RATE_LIMIT_WRITE_PER_MINUTE = 2
+        headers = {"X-Forwarded-For": "203.0.113.77"}
+        payload = {
+            "facility_id": 1,
+            "barcode": "8901234560011",
+            "units": 1,
+            "expiry_date": (date.today() + timedelta(days=90)).isoformat(),
+        }
+        try:
+            codes = [
+                self.request("POST", "/api/stock-in", json=payload, headers=headers).status_code
+                for _ in range(3)
+            ]
+        finally:
+            config.RATE_LIMIT_WRITE_PER_MINUTE = original
+        self.assertEqual(codes[:2], [200, 200])
+        self.assertEqual(codes[2], 429)
 
 
 if __name__ == "__main__":
