@@ -21,7 +21,7 @@ class StockInRequest(BaseModel):
     facility_id: int = Field(..., ge=1)
     barcode: str = Field(..., min_length=1, max_length=config.MAX_BARCODE_LENGTH)
     units: int = Field(..., ge=1, le=config.MAX_ORDER_QUANTITY)
-    rate: float | None = Field(default=None, gt=0)
+    rate: float | None = Field(default=None, gt=0, le=1_000_000)
     expiry_date: str | None = Field(default=None, max_length=10)
     name: str | None = Field(default=None, max_length=config.MAX_TEXT_LENGTH)
     generic_name: str = Field(default="", max_length=config.MAX_TEXT_LENGTH)
@@ -37,7 +37,7 @@ class StockOutRequest(BaseModel):
     facility_id: int = Field(..., ge=1)
     barcode: str = Field(..., min_length=1, max_length=config.MAX_BARCODE_LENGTH)
     units: int = Field(..., ge=1, le=config.MAX_ORDER_QUANTITY)
-    notes: str = Field(default="Customer sale", max_length=config.MAX_NOTES_LENGTH)
+    notes: str = Field(default="Customer sale", min_length=1, max_length=config.MAX_NOTES_LENGTH)
 
 
 @router.get("/health")
@@ -79,7 +79,7 @@ def list_inventory(
     facility_id: int = Query(1, ge=1),
     search: str = Query("", max_length=config.MAX_SEARCH_LENGTH),
     status: str = Query("all"),
-    limit: int | None = Query(None, ge=1, le=config.MAX_PAGE_SIZE),
+    limit: int = Query(config.DEFAULT_PAGE_SIZE, ge=1, le=config.MAX_PAGE_SIZE),
     offset: int = Query(0, ge=0, le=1_000_000),
 ) -> dict:
     """Return facility inventory with optional ``limit``/``offset`` paging."""
@@ -114,8 +114,12 @@ def barcode_lookup(raw_barcode: str, facility_id: int = Query(1, ge=1)) -> dict:
 
 
 @router.post("/stock-in")
-def api_stock_in(payload: StockInRequest) -> dict:
+def api_stock_in(
+    payload: StockInRequest,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+) -> dict:
     """Record incoming medicine units via barcode scan + manual units input."""
+    require_admin_token(x_admin_token)
     try:
         with get_db(immediate=True) as conn:
             require_facility(conn, payload.facility_id)
@@ -139,8 +143,12 @@ def api_stock_in(payload: StockInRequest) -> dict:
 
 
 @router.post("/stock-out")
-def api_stock_out(payload: StockOutRequest) -> dict:
+def api_stock_out(
+    payload: StockOutRequest,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+) -> dict:
     """Dispense/sell medicine units via barcode scan with FEFO & expiry alerts."""
+    require_admin_token(x_admin_token)
     try:
         with get_db(immediate=True) as conn:
             require_facility(conn, payload.facility_id)

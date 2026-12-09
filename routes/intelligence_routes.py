@@ -1,11 +1,11 @@
 """Dashboard analytics and 5 Intelligence Engine API endpoints."""
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import config
 from database.db import get_db
-from routes.common import require_facility
+from routes.common import require_admin_token, require_facility
 from services import intelligence_engine
 
 router = APIRouter(prefix="/api", tags=["Intelligence & Analytics"])
@@ -17,6 +17,7 @@ class ProcurementCreateRequest(BaseModel):
     suggested_qty: int = Field(..., ge=1, le=config.MAX_ORDER_QUANTITY)
     notes: str = Field(
         default="Approved from Intelligence Procurement Plan",
+        min_length=1,
         max_length=config.MAX_NOTES_LENGTH,
     )
 
@@ -32,7 +33,7 @@ def dashboard(facility_id: int = Query(1, ge=1)) -> dict:
 @router.get("/intelligence/stockout")
 def intelligence_stockout(
     facility_id: int = Query(1, ge=1),
-    limit: int | None = Query(None, ge=1, le=config.MAX_PAGE_SIZE),
+    limit: int = Query(config.DEFAULT_PAGE_SIZE, ge=1, le=config.MAX_PAGE_SIZE),
     offset: int = Query(0, ge=0, le=1_000_000),
 ) -> dict:
     """Module 1: Predictive Stockout Intelligence with optional paging."""
@@ -40,9 +41,7 @@ def intelligence_stockout(
         require_facility(conn, facility_id)
         items = intelligence_engine.get_stockout_predictions(conn, facility_id=facility_id)
     total = len(items)
-    page = items[offset:]
-    if limit is not None:
-        page = page[:limit]
+    page = items[offset:][:limit]
     return {
         "items": page,
         "count": len(page),
@@ -101,8 +100,12 @@ def intelligence_summary(facility_id: int = Query(1, ge=1)) -> dict:
 
 
 @router.post("/procurement/create")
-def create_procurement(payload: ProcurementCreateRequest) -> dict:
+def create_procurement(
+    payload: ProcurementCreateRequest,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+) -> dict:
     """Save an approved purchase order to SQLite."""
+    require_admin_token(x_admin_token)
     try:
         with get_db(immediate=True) as conn:
             require_facility(conn, payload.facility_id)

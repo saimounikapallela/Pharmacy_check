@@ -29,9 +29,9 @@ SECURITY_HEADERS = {
     "Permissions-Policy": "camera=(self), geolocation=(), microphone=()",
     "Content-Security-Policy": (
         "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
-        "img-src 'self' data:; script-src 'self' https://cdn.jsdelivr.net; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-        "font-src 'self' https://fonts.gstatic.com; connect-src 'self'; form-action 'self'"
+        "img-src 'self' data:; script-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "font-src 'self'; connect-src 'self'; form-action 'self'"
     ),
 }
 

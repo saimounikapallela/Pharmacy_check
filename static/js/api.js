@@ -1,8 +1,24 @@
 /* Typed fetch wrappers for the Pharmacy_check FastAPI endpoints. */
 
 window.PharmacyAPI = (() => {
-  async function request(url, options = {}) {
+  const ADMIN_TOKEN_KEY = "pharmacy_admin_token";
+
+  /**
+   * Build request headers. Mutating calls carry X-Admin-Token when the
+   * deployment requires it; the value is read from sessionStorage so it is
+   * never written into the HTML.
+   */
+  function buildHeaders(options) {
     const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+    if (options.method && options.method !== "GET") {
+      const token = window.sessionStorage.getItem(ADMIN_TOKEN_KEY);
+      if (token) headers["X-Admin-Token"] = token;
+    }
+    return headers;
+  }
+
+  async function request(url, options = {}) {
+    const headers = buildHeaders(options);
     let response;
     try {
       response = await fetch(url, { ...options, headers });

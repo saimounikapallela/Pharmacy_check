@@ -703,6 +703,7 @@ class PharmacyCheckTestCase(unittest.TestCase):
         total = full["count"]
         self.assertGreater(total, 3)
         self.assertEqual(full["total"], total)
+        self.assertEqual(full["limit"], config.DEFAULT_PAGE_SIZE)
         self.assertFalse(full["has_more"])
 
         page = self.request("GET", "/api/inventory?facility_id=1&limit=3&offset=2").json()
@@ -730,6 +731,7 @@ class PharmacyCheckTestCase(unittest.TestCase):
         stockout_full = self.request("GET", "/api/intelligence/stockout?facility_id=1").json()
         stockout_total = stockout_full["total"]
         self.assertGreater(stockout_total, 2)
+        self.assertEqual(stockout_full["limit"], config.DEFAULT_PAGE_SIZE)
         stockout_page = self.request(
             "GET", "/api/intelligence/stockout?facility_id=1&limit=2&offset=1"
         ).json()
@@ -787,6 +789,92 @@ class PharmacyCheckTestCase(unittest.TestCase):
             self.assertEqual(allowed.json()["status"], "ok")
         finally:
             config.ADMIN_TOKEN = original
+
+    def test_admin_token_guards_every_mutating_endpoint(self) -> None:
+        """Stock, transfer and procurement writes need X-Admin-Token when configured."""
+        with get_db() as conn:
+            med_id = conn.execute(
+                "SELECT id FROM medicines WHERE name = 'Paracetamol 650mg'"
+            ).fetchone()[0]
+        original = config.ADMIN_TOKEN
+        config.ADMIN_TOKEN = "mutate-token"
+        today = date.today() + timedelta(days=120)
+        calls = [
+            (
+                "/api/stock-in",
+                {
+                    "facility_id": 1,
+                    "barcode": "8901234560011",
+                    "units": 1,
+                    "expiry_date": today.isoformat(),
+                    "batch_number": "TOKEN-1",
+                },
+            ),
+            ("/api/stock-out", {"facility_id": 1, "barcode": "8901234560011", "units": 1}),
+            (
+                "/api/redistribution/execute",
+                {
+                    "from_facility_id": 2,
+                    "to_facility_id": 1,
+                    "medicine_id": med_id,
+                    "quantity": 1,
+                },
+            ),
+            (
+                "/api/procurement/create",
+                {"facility_id": 1, "medicine_id": med_id, "suggested_qty": 1},
+            ),
+        ]
+        try:
+            for path, payload in calls:
+                denied = self.request("POST", path, json=payload)
+                self.assertEqual(denied.status_code, 403, path)
+                self.assertIn("admin token", denied.json()["detail"].lower())
+                allowed = self.request(
+                    "POST", path, json=payload, headers={"X-Admin-Token": "mutate-token"}
+                )
+                self.assertEqual(allowed.status_code, 200, f"{path}: {allowed.text}")
+            # Facility registration stays open so the demo UI keeps working.
+            self.assertEqual(
+                self.request(
+                    "POST",
+                    "/api/facilities",
+                    json={"name": "Open Registration Store", "location": "Open lane"},
+                ).status_code,
+                200,
+            )
+        finally:
+            config.ADMIN_TOKEN = original
+
+    def test_frontend_loads_only_local_assets(self) -> None:
+        """The page has no CDN, font host or other third-party asset URL."""
+        page = self.request("GET", "/").text
+        for external in ("cdn.jsdelivr.net", "fonts.googleapis.com", "fonts.gstatic.com"):
+            self.assertNotIn(external, page)
+        self.assertNotRegex(page, r'(?:src|href)="https?://')
+        self.assertIn('type="module" src="/static/js/app.js', page)
+        for asset in (
+            "static/vendor/html5-qrcode.min.js",
+            "static/vendor/chart.umd.min.js",
+            "static/js/modules/alerts.js",
+            "static/js/modules/inventory.js",
+            "static/js/modules/network.js",
+            "static/js/modules/intelligence.js",
+        ):
+            path = ROOT / asset
+            self.assertTrue(path.is_file(), asset)
+            self.assertGreater(path.stat().st_size, 500, asset)
+
+    def test_requirements_are_exactly_pinned(self) -> None:
+        """No dependency may float on an open-ended lower bound."""
+        lines = [
+            line.strip()
+            for line in (ROOT / "requirements.txt").read_text().splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertRegex(line, r"^[A-Za-z0-9_.\-]+==\d+(\.\d+)+$", line)
 
     def test_write_rate_limit_returns_429(self) -> None:
         original = config.RATE_LIMIT_WRITE_PER_MINUTE

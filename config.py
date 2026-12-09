@@ -44,6 +44,7 @@ ADMIN_TOKEN = os.environ.get("PHARMACY_ADMIN_TOKEN", "").strip()
 RATE_LIMIT_WRITE_PER_MINUTE = int(os.environ.get("PHARMACY_WRITE_RATE_LIMIT", "60"))
 
 # Page size bounds for list endpoints (inventory and stockout intelligence).
+DEFAULT_PAGE_SIZE = 100
 MAX_PAGE_SIZE = 500
 
 # Demand model weights (7-day velocity is weighted higher than the 30-day average)

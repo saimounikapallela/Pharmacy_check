@@ -1,11 +1,11 @@
 """Multi-pharmacy facility, network availability, and redistribution endpoints."""
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import config
 from database.db import get_db
-from routes.common import require_facility
+from routes.common import require_admin_token, require_facility
 from services import network_service
 
 router = APIRouter(prefix="/api", tags=["Network & Redistribution"])
@@ -26,7 +26,9 @@ class RedistributionExecuteRequest(BaseModel):
     to_facility_id: int = Field(..., ge=1)
     medicine_id: int = Field(..., ge=1)
     quantity: int = Field(..., ge=1, le=config.MAX_ORDER_QUANTITY)
-    reason: str = Field(default="Urgent shortage redistribution", max_length=config.MAX_NOTES_LENGTH)
+    reason: str = Field(
+        default="Urgent shortage redistribution", min_length=1, max_length=config.MAX_NOTES_LENGTH
+    )
 
 
 @router.get("/facilities")
@@ -79,8 +81,12 @@ def network_map() -> dict:
 
 
 @router.post("/redistribution/execute")
-def execute_transfer(payload: RedistributionExecuteRequest) -> dict:
+def execute_transfer(
+    payload: RedistributionExecuteRequest,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+) -> dict:
     """Execute a stock transfer between two facilities."""
+    require_admin_token(x_admin_token)
     try:
         with get_db(immediate=True) as conn:
             return network_service.execute_redistribution(

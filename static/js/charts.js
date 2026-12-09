@@ -4,8 +4,8 @@
 
 window.PharmacyCharts = (() => {
   const instances = {};
-  const FONT = 'Inter, -apple-system, "Segoe UI", sans-serif';
-  const DISPLAY = 'Sora, Inter, sans-serif';
+  const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  const DISPLAY = '"Segoe UI Semibold", system-ui, -apple-system, Roboto, sans-serif';
   const INK = "#0c1c2c";
   const MUTED = "#7d93a6";
   const GRID = "#edf2f7";

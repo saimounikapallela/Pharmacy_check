@@ -119,8 +119,15 @@ Pharmacy_check/
 │   ├── js/api.js               Fetch wrappers with consistent error messages
 │   ├── js/charts.js            Chart.js renderers + DOM fallbacks
 │   ├── js/scanner.js           Camera + USB scanner input
-│   ├── js/app.js               View controller and rendering
-│   └── vendor/chart.umd.min.js Locally vendored Chart.js (works offline)
+│   ├── js/app.js               Shell, navigation and start-up (ES module)
+│   ├── js/modules/dom.js       DOM builders, escaping and formatters
+│   ├── js/modules/state.js     Shared state and controller hooks
+│   ├── js/modules/alerts.js    Toasts, stock banner and view announcer
+│   ├── js/modules/facilities.js Facility list, selector and sidebar
+│   ├── js/modules/inventory.js  Inventory, stock-in/out, scanner, expiry
+│   ├── js/modules/network.js    Network search, SVG map, transfers
+│   ├── js/modules/intelligence.js Dashboard, procurement, stockout
+│   └── vendor/                 Local chart.umd.min.js and html5-qrcode.min.js
 ├── templates/index.html        Application shell and all nine views
 └── tests/test_pharmacy.py      Backend, API, FEFO, intelligence and regression tests
 ```
@@ -134,6 +141,11 @@ facility coordinate columns on startup). A unique index on
 **Performance.** A dashboard request computes the facility × medicine metric table once and passes
 it to every intelligence module instead of rescanning the database per module.
 
+**Offline readiness.** The page makes no third-party network requests. Chart.js and
+`html5-qrcode` are served from `static/vendor/`, fonts use system stacks, and the CSP allows only
+same-origin scripts, styles, fonts and connections. Load the page once from the app server and the
+whole dashboard, including camera scanning where the browser supports it, works without internet.
+
 ---
 
 ## API
@@ -144,7 +156,7 @@ it to every intelligence module instead of rescanning the database per module.
 | GET | `/api/facilities` | Facilities with usable stock, alerts, SKUs, coordinates |
 | POST | `/api/facilities` | Register a facility (duplicate names rejected) |
 | GET | `/api/dashboard?facility_id=` | KPIs, chart datasets, top decisions |
-| GET | `/api/inventory?facility_id=&search=&status=&limit=&offset=` | Batch-level inventory with filter and optional paging |
+| GET | `/api/inventory?facility_id=&search=&status=&limit=&offset=` | Batch-level inventory with filter and paging (`limit` defaults to 100, maximum 500) |
 | GET | `/api/barcode/{code}?facility_id=` | Medicine, batches, warnings, partner stock |
 | POST | `/api/stock-in` | Receive units / register a barcode |
 | POST | `/api/stock-out` | FEFO dispense |
@@ -152,7 +164,7 @@ it to every intelligence module instead of rescanning the database per module.
 | GET | `/api/network/map` | Map nodes, redistribution routes, network totals |
 | POST | `/api/redistribution/execute` | Atomic inter-facility transfer |
 | GET | `/api/redistribution/history` | Recent completed transfers |
-| GET | `/api/intelligence/stockout?facility_id=&limit=&offset=` | Module 1 with optional paging |
+| GET | `/api/intelligence/stockout?facility_id=&limit=&offset=` | Module 1 with paging (`limit` defaults to 100, maximum 500) |
 | GET | `/api/intelligence/expiry` | Module 2 |
 | GET | `/api/intelligence/redistribution` | Module 3 |
 | GET | `/api/intelligence/procurement` | Module 4 |
@@ -187,14 +199,22 @@ Optional environment variables:
 | `PHARMACY_CURRENCY` | `₹` | Display currency for simulated prices |
 | `PHARMACY_ENABLE_DOCS` | off | Serve `/docs`, `/redoc` and `/openapi.json` |
 | `PHARMACY_DEMO_RESET_TOKEN` | unset | Require `X-Demo-Token` on `POST /api/demo/reset` |
-| `PHARMACY_ADMIN_TOKEN` | unset | Require `X-Admin-Token` on admin actions such as `POST /api/demo/reset` |
+| `PHARMACY_ADMIN_TOKEN` | unset | Require `X-Admin-Token` on `/api/stock-in`, `/api/stock-out`, `/api/redistribution/execute`, `/api/procurement/create` and `/api/demo/reset` |
 | `PHARMACY_WRITE_RATE_LIMIT` | `60` | Max writes per minute per client and path (`0` disables) |
 | `LOG_LEVEL` | `WARNING` | Root log level; application logs stay at `INFO` |
 
 ## Security posture
 
+- Dependencies are pinned to exact tested versions in `requirements.txt`.
+- When `PHARMACY_ADMIN_TOKEN` is set, every mutating endpoint except facility registration needs
+  the matching `X-Admin-Token` header and returns `403` otherwise. Unset, the demo stays open.
+  The browser UI sends the header from `sessionStorage`:
+  `sessionStorage.setItem("pharmacy_admin_token", "<token>")`.
+- Request models use Pydantic `Field` bounds: identifiers `ge=1`, quantities `1..100000`,
+  rates `gt=0`, and text `max_length` limits on every free-form string.
 - Every response carries CSP, `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`
-  and `Permissions-Policy`; `/api/*` responses are `no-store`.
+  and `Permissions-Policy`; `/api/*` responses are `no-store`. The CSP allows same-origin assets
+  only — no CDN, font host or third-party script origin.
 - Writes (`POST`-style) reject cross-site `Origin`/`Sec-Fetch-Site` values and are throttled.
 - API documentation is off by default and enabled per deployment with `PHARMACY_ENABLE_DOCS=1`.
 - A stock-in no longer changes the catalogue price unless `update_catalogue_rate` is sent, so
@@ -212,22 +232,25 @@ A full audit of the defects found and fixed, with the measurements behind each i
 python -m unittest discover -s tests -v
 ```
 
-The suite (25 tests) covers expiry classification boundaries, barcode registration, stock-in
+The suite (32 tests) covers expiry classification boundaries, barcode registration, stock-in
 validation, FEFO dispensing and expired-stock blocking, inventory filters and error contracts,
 dashboard KPI invariants, value-at-risk consistency, redistribution invariants, facility health and
 map contracts, procurement persistence, duplicate-facility rejection, the demo-reset ID regression,
 catalogue-pricing regressions, filter/badge consistency, LIKE-wildcard escaping, degraded health,
 security headers, docs gating, cross-site write rejection, transfer validation, concurrent
-double-spend and the write rate limiter.
+double-spend, the write rate limiter, stock-out alert payloads, inventory/stockout pagination,
+HTML accessibility semantics (alert roles, live regions, labels, SVG roles), admin-token
+protection on every write endpoint, offline-only asset loading and exact dependency pinning.
 
 ## Notes and limitations
 
 - Data is simulated and prices are illustrative; the currency label is configurable.
 - Authentication and multi-user roles are out of scope for this hackathon build; the demo-reset
   token and write throttling are the interim controls on mutating endpoints.
-- Inventory and stockout tables render every matching row; API-level pagination is the next step
-  when the catalogue grows beyond the seeded 12 medicines.
-- Requirements use lower bounds only. A hash-pinned lockfile is recommended before production use.
+- Inventory and stockout endpoints page by default at 100 rows with `limit`/`offset`; the UI
+  requests the default page, so add paging controls before the catalogue grows past that size.
+- Every dependency is pinned to an exact version. A hash-pinned lockfile (`pip-compile --generate-hashes`)
+  is still recommended before production use.
 - Camera scanning requires HTTPS or localhost; USB keyboard-wedge scanners work everywhere.
-- Chart.js is vendored for offline use; the camera library and web fonts load from public CDNs,
-  and charts fall back to readable HTML if Chart.js cannot load.
+- Chart.js and `html5-qrcode` are vendored, and charts fall back to readable HTML tables if
+  Chart.js cannot load. No web fonts are requested.
