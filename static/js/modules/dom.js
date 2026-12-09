@@ -95,6 +95,22 @@ export function setPanelContent(id, markup) {
 }
 
 /**
+ * Replace a container's children from one trusted, pre-escaped markup string.
+ * Parsing happens in a detached <template>, then a single DocumentFragment is
+ * inserted, so tables never re-layout once per row.
+ * @param {HTMLElement | null} target
+ * @param {string} markup
+ */
+export function renderRows(target, markup) {
+  if (!target) return;
+  const template = document.createElement("template");
+  template.innerHTML = markup;
+  const fragment = document.createDocumentFragment();
+  fragment.append(template.content);
+  target.replaceChildren(fragment);
+}
+
+/**
  * Fill a select with option elements built from text, not markup.
  * @param {HTMLSelectElement | null} select
  * @param {Array<Record<string, unknown>>} items
@@ -204,7 +220,7 @@ export function animateValue(element, target, formatter = integer) {
  * @param {number} [wait]
  * @returns {(...args: Parameters<F>) => void}
  */
-export function debounce(fn, wait = 260) {
+export function debounce(fn, wait = 200) {
   let timer = null;
   return (...args) => {
     clearTimeout(timer);

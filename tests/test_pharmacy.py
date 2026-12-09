@@ -1,15 +1,14 @@
 """Automated test suite for Pharmacy_check backend, FEFO POS, network & intelligence engine."""
 
 import asyncio
-from datetime import date, timedelta
-from html.parser import HTMLParser
-from pathlib import Path
-import re
 import sqlite3
 import sys
 import tempfile
 import threading
 import unittest
+from datetime import date, timedelta
+from html.parser import HTMLParser
+from pathlib import Path
 
 import httpx
 
@@ -21,6 +20,7 @@ import config  # noqa: E402
 from app import create_app  # noqa: E402
 from database.db import get_db  # noqa: E402
 from database.seed import seed_database  # noqa: E402
+from services import cache as response_cache  # noqa: E402
 from services.inventory_service import classify_expiry  # noqa: E402
 from services.network_service import execute_redistribution  # noqa: E402
 
@@ -54,10 +54,14 @@ class PharmacyCheckTestCase(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp_dir.cleanup()
 
-    def request(self, method: str, path: str, **kwargs) -> httpx.Response:
+    def request(self, method: str, path: str, *, app=None, **kwargs) -> httpx.Response:
+        target = app if app is not None else self.app
+
         async def _send() -> httpx.Response:
-            transport = httpx.ASGITransport(app=self.app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            transport = httpx.ASGITransport(app=target)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://testserver"
+            ) as client:
                 return await client.request(method, path, **kwargs)
 
         loop = asyncio.SelectorEventLoop()
@@ -258,7 +262,9 @@ class PharmacyCheckTestCase(unittest.TestCase):
         self.assertEqual(transfer.status_code, 200, transfer.text)
         self.assertGreater(transfer.json()["average_shelf_life_days"], 0)
 
-        net_after = self.request("GET", "/api/network/search?query=Amoxicillin&facility_id=1").json()["items"][0]["shops"]
+        net_after = self.request(
+            "GET", "/api/network/search?query=Amoxicillin&facility_id=1"
+        ).json()["items"][0]["shops"]
         city_after = next(s for s in net_after if s["facility_id"] == city_shop["facility_id"])
         central_after = next(s for s in net_after if s["facility_id"] == 1)
         self.assertEqual(city_after["usable_units"], before_city - 15)
@@ -331,7 +337,9 @@ class PharmacyCheckTestCase(unittest.TestCase):
     def test_expiry_actions_require_real_partner_demand(self) -> None:
         items = self.request("GET", "/api/intelligence/expiry?facility_id=1").json()["items"]
         slow_mover = next(
-            item for item in items if item["medicine_name"].startswith("Ginkgo") and item["expiry_status"] == "critical"
+            item
+            for item in items
+            if item["medicine_name"].startswith("Ginkgo") and item["expiry_status"] == "critical"
         )
         self.assertNotIn("transfer", slow_mover["recommended_action"].lower())
         self.assertIn("clearance", slow_mover["recommended_action"].lower())
@@ -380,7 +388,9 @@ class PharmacyCheckTestCase(unittest.TestCase):
         self.assertEqual(order["suggested_qty"], 12)
         self.assertGreater(order["estimated_cost"], 0)
 
-        saved = self.request("GET", "/api/intelligence/summary?facility_id=1").json()["procurement_orders"]
+        saved = self.request("GET", "/api/intelligence/summary?facility_id=1").json()[
+            "procurement_orders"
+        ]
         self.assertEqual(saved[0]["id"], order["id"])
 
         missing_medicine = self.request(
@@ -429,7 +439,12 @@ class PharmacyCheckTestCase(unittest.TestCase):
         created = self.request(
             "POST",
             "/api/facilities",
-            json={"name": "Extra Store", "location": "Test lane", "distance_km": 2.0, "transport_hours": 0.3},
+            json={
+                "name": "Extra Store",
+                "location": "Test lane",
+                "distance_km": 2.0,
+                "transport_hours": 0.3,
+            },
         )
         self.assertEqual(created.status_code, 200)
         self.assertGreater(created.json()["facility"]["id"], 4)
@@ -442,7 +457,6 @@ class PharmacyCheckTestCase(unittest.TestCase):
         # Regression: the old seed left AUTOINCREMENT offsets, so facility 1 disappeared.
         dashboard = self.request("GET", "/api/dashboard?facility_id=1")
         self.assertEqual(dashboard.status_code, 200)
-
 
     def test_stock_in_does_not_silently_reprice_catalogue(self) -> None:
         """A delivery at a different rate keeps the batch price but not the catalogue."""
@@ -560,20 +574,61 @@ class PharmacyCheckTestCase(unittest.TestCase):
         self.assertEqual(cross_site.status_code, 403)
         self.assertIn("Cross-site", cross_site.json()["detail"])
 
+    def test_same_origin_browser_writes_survive_a_host_rewriting_proxy(self) -> None:
+        """Sec-Fetch-Site: same-origin is accepted when a proxy rewrites Host."""
+        payload = {
+            "facility_id": 1,
+            "barcode": "8901234560011",
+            "units": 1,
+            "expiry_date": (date.today() + timedelta(days=60)).isoformat(),
+        }
+        allowed = self.request(
+            "POST",
+            "/api/stock-in",
+            json=payload,
+            headers={
+                "Origin": "https://public.example",
+                "Sec-Fetch-Site": "same-origin",
+            },
+        )
+        self.assertEqual(allowed.status_code, 200, allowed.text)
+
+        cross_site = self.request(
+            "POST",
+            "/api/stock-in",
+            json=payload,
+            headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},
+        )
+        self.assertEqual(cross_site.status_code, 403)
+
+        mismatched = self.request(
+            "POST",
+            "/api/stock-in",
+            json=payload,
+            headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "same-site"},
+        )
+        self.assertEqual(mismatched.status_code, 403)
+
     def test_transfer_validation_leaves_stock_untouched(self) -> None:
         with get_db() as conn:
             med_id = conn.execute(
                 "SELECT id FROM medicines WHERE name = 'Paracetamol 650mg'"
             ).fetchone()[0]
             before = conn.execute(
-                "SELECT COALESCE(SUM(quantity), 0) FROM batches WHERE facility_id = 2 AND medicine_id = ?",
+                "SELECT COALESCE(SUM(quantity), 0) FROM batches "
+                "WHERE facility_id = 2 AND medicine_id = ?",
                 (med_id,),
             ).fetchone()[0]
 
         unknown = self.request(
             "POST",
             "/api/redistribution/execute",
-            json={"from_facility_id": 999, "to_facility_id": 1, "medicine_id": med_id, "quantity": 1},
+            json={
+                "from_facility_id": 999,
+                "to_facility_id": 1,
+                "medicine_id": med_id,
+                "quantity": 1,
+            },
         )
         self.assertEqual(unknown.status_code, 404)
 
@@ -598,7 +653,8 @@ class PharmacyCheckTestCase(unittest.TestCase):
 
         with get_db() as conn:
             after = conn.execute(
-                "SELECT COALESCE(SUM(quantity), 0) FROM batches WHERE facility_id = 2 AND medicine_id = ?",
+                "SELECT COALESCE(SUM(quantity), 0) FROM batches "
+                "WHERE facility_id = 2 AND medicine_id = ?",
                 (med_id,),
             ).fetchone()[0]
             orders = conn.execute(
@@ -647,12 +703,13 @@ class PharmacyCheckTestCase(unittest.TestCase):
 
         with get_db() as conn:
             moved = conn.execute(
-                "SELECT COALESCE(SUM(quantity), 0) FROM redistribution_orders WHERE medicine_id = ?",
+                "SELECT COALESCE(SUM(quantity), 0) FROM redistribution_orders "
+                "WHERE medicine_id = ?",
                 (med_id,),
             ).fetchone()[0]
-            negatives = conn.execute(
-                "SELECT COUNT(*) FROM batches WHERE quantity < 0"
-            ).fetchone()[0]
+            negatives = conn.execute("SELECT COUNT(*) FROM batches WHERE quantity < 0").fetchone()[
+                0
+            ]
         self.assertLessEqual(moved, available, "transfers must not exceed the surplus")
         self.assertEqual(negatives, 0)
         self.assertEqual(outcomes.count("ok"), 1)
@@ -834,17 +891,31 @@ class PharmacyCheckTestCase(unittest.TestCase):
                     "POST", path, json=payload, headers={"X-Admin-Token": "mutate-token"}
                 )
                 self.assertEqual(allowed.status_code, 200, f"{path}: {allowed.text}")
-            # Facility registration stays open so the demo UI keeps working.
-            self.assertEqual(
-                self.request(
-                    "POST",
-                    "/api/facilities",
-                    json={"name": "Open Registration Store", "location": "Open lane"},
-                ).status_code,
-                200,
+
+            # Facility registration is a write too: it needs the same token.
+            facility_payload = {"name": "Token Guarded Store", "location": "Guard lane"}
+            denied_facility = self.request("POST", "/api/facilities", json=facility_payload)
+            self.assertEqual(denied_facility.status_code, 403)
+            allowed_facility = self.request(
+                "POST",
+                "/api/facilities",
+                json=facility_payload,
+                headers={"X-Admin-Token": "mutate-token"},
             )
+            self.assertEqual(allowed_facility.status_code, 200, allowed_facility.text)
         finally:
             config.ADMIN_TOKEN = original
+
+        # With the token unset, the public demo stays fully interactive.
+        self.assertIsNone(config.ADMIN_TOKEN)
+        self.assertEqual(
+            self.request(
+                "POST",
+                "/api/facilities",
+                json={"name": "Open Registration Store", "location": "Open lane"},
+            ).status_code,
+            200,
+        )
 
     def test_frontend_loads_only_local_assets(self) -> None:
         """The page has no CDN, font host or other third-party asset URL."""
@@ -895,6 +966,290 @@ class PharmacyCheckTestCase(unittest.TestCase):
             config.RATE_LIMIT_WRITE_PER_MINUTE = original
         self.assertEqual(codes[:2], [200, 200])
         self.assertEqual(codes[2], 429)
+
+    def test_gzip_compression_and_static_cache_headers(self) -> None:
+        """Large responses are gzipped and each asset group has a cache policy."""
+        page = self.request("GET", "/", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("gzip", page.headers.get("content-encoding", ""))
+        self.assertLess(int(page.headers["content-length"]), len(page.text.encode()))
+
+        vendor = self.request("GET", "/static/vendor/chart.umd.min.js")
+        self.assertEqual(vendor.headers["cache-control"], "public, max-age=31536000, immutable")
+        self.assertIn("gzip", vendor.headers.get("content-encoding", ""))
+
+        css = self.request("GET", "/static/css/styles.css")
+        self.assertEqual(css.status_code, 200)
+        self.assertEqual(css.headers["cache-control"], "public, max-age=86400")
+
+        api = self.request("GET", "/api/health")
+        self.assertEqual(api.headers["cache-control"], "no-store")
+
+    def test_analytics_cache_invalidates_after_fefo_writes(self) -> None:
+        """Dashboard and summary are cached, then dropped by stock-in and stock-out."""
+        response_cache.clear()
+        first = self.request("GET", "/api/dashboard?facility_id=1").json()
+        units = first["kpis"]["total_usable_units"]
+        again = self.request("GET", "/api/dashboard?facility_id=1").json()
+        self.assertEqual(again["kpis"]["total_usable_units"], units)
+        self.assertGreaterEqual(response_cache.stats()["hits"], 1)
+        self.assertEqual(
+            self.request("GET", "/api/intelligence/summary?facility_id=1").status_code, 200
+        )
+
+        expiry = (date.today() + timedelta(days=200)).isoformat()
+        stock_in = self.request(
+            "POST",
+            "/api/stock-in",
+            json={"facility_id": 1, "barcode": "8901234560011", "units": 5, "expiry_date": expiry},
+        )
+        self.assertEqual(stock_in.status_code, 200, stock_in.text)
+        self.assertEqual(response_cache.stats()["entries"], 0)
+        after_in = self.request("GET", "/api/dashboard?facility_id=1").json()
+        self.assertEqual(after_in["kpis"]["total_usable_units"], units + 5)
+
+        stock_out = self.request(
+            "POST",
+            "/api/stock-out",
+            json={
+                "facility_id": 1,
+                "barcode": "8901234560011",
+                "units": 2,
+                "notes": "Cache invalidation check",
+            },
+        )
+        self.assertEqual(stock_out.status_code, 200, stock_out.text)
+        after_out = self.request("GET", "/api/dashboard?facility_id=1").json()
+        self.assertEqual(after_out["kpis"]["total_usable_units"], units + 3)
+
+    def test_ttl_cache_expires_and_clears(self) -> None:
+        """The cache honours its TTL and can be cleared on demand."""
+        response_cache.clear()
+        response_cache.set("probe", {"value": 1}, ttl=60)
+        self.assertEqual(response_cache.get("probe"), {"value": 1})
+        response_cache.set("stale", "x", ttl=-1)
+        self.assertIsNone(response_cache.get("stale"))
+        response_cache.clear()
+        self.assertIsNone(response_cache.get("probe"))
+
+    def test_scanner_library_and_search_debounce(self) -> None:
+        """The camera library is lazy-loaded and search input is debounced."""
+        page = self.request("GET", "/").text
+        self.assertNotIn("html5-qrcode.min.js?v=", page)
+        self.assertIn("lazy-loaded by scanner.js", page)
+
+        scanner = (ROOT / "static/js/scanner.js").read_text()
+        self.assertIn("loadQrLibrary", scanner)
+        self.assertIn("script.src = QR_LIBRARY_URL", scanner)
+
+        inventory = (ROOT / "static/js/modules/inventory.js").read_text()
+        self.assertIn("debounce(() => loadInventory(), 200)", inventory)
+        self.assertIn("renderRows(tbody", inventory)
+
+    def test_facility_registration_rejects_bad_token_and_audit_logs(self) -> None:
+        """A missing or invalid token on POST /api/facilities returns 403 and logs."""
+        payload = {"name": "Audit Guarded Store", "location": "Audit lane"}
+        original = config.ADMIN_TOKEN
+        config.ADMIN_TOKEN = "audit-token"
+        try:
+            with self.assertLogs("pharmacy_check.audit", level="WARNING") as captured:
+                missing = self.request("POST", "/api/facilities", json=payload)
+            self.assertEqual(missing.status_code, 403)
+            self.assertIn("admin token", missing.json()["detail"].lower())
+            log_text = "\n".join(captured.output)
+            self.assertIn("admin_token_rejected", log_text)
+            self.assertIn("ip=", log_text)
+            self.assertNotIn("audit-token", log_text)
+
+            invalid = self.request(
+                "POST", "/api/facilities", json=payload, headers={"X-Admin-Token": "wrong"}
+            )
+            self.assertEqual(invalid.status_code, 403)
+
+            names = [f["name"] for f in self.request("GET", "/api/facilities").json()["facilities"]]
+            self.assertNotIn("Audit Guarded Store", names)
+        finally:
+            config.ADMIN_TOKEN = original
+
+    def test_session_login_sets_httponly_cookie_and_authorises_writes(self) -> None:
+        """POST /api/auth/session issues a strict HttpOnly cookie, not the token."""
+        original = config.ADMIN_TOKEN
+        try:
+            open_state = self.request("POST", "/api/auth/session", json={"token": ""})
+            self.assertEqual(open_state.status_code, 200)
+            self.assertFalse(open_state.json()["auth_required"])
+            self.assertNotIn("set-cookie", open_state.headers)
+
+            config.ADMIN_TOKEN = "session-token"
+            self.assertEqual(
+                self.request("POST", "/api/auth/session", json={"token": "wrong"}).status_code,
+                403,
+            )
+
+            login = self.request("POST", "/api/auth/session", json={"token": "session-token"})
+            self.assertEqual(login.status_code, 200, login.text)
+            self.assertTrue(login.json()["auth_required"])
+            cookie_header = login.headers["set-cookie"]
+            lowered = cookie_header.lower()
+            self.assertIn("httponly", lowered)
+            self.assertIn("samesite=strict", lowered)
+            self.assertIn("path=/", lowered)
+            self.assertNotIn("session-token", cookie_header)
+
+            cookie_pair = cookie_header.split(";", 1)[0]
+            cookie_name, cookie_value = cookie_pair.split("=", 1)
+            self.assertEqual(cookie_name, config.SESSION_COOKIE_NAME)
+
+            allowed = self.request(
+                "POST",
+                "/api/facilities",
+                json={"name": "Session Store", "location": "Cookie lane"},
+                headers={"Cookie": cookie_pair},
+            )
+            self.assertEqual(allowed.status_code, 200, allowed.text)
+
+            # The cookie digest is not the admin token and cannot act as a header.
+            self.assertEqual(
+                self.request(
+                    "POST",
+                    "/api/facilities",
+                    json={"name": "Digest Header Store", "location": "Digest lane"},
+                    headers={"X-Admin-Token": cookie_value},
+                ).status_code,
+                403,
+            )
+        finally:
+            config.ADMIN_TOKEN = original
+
+    def test_admin_token_comparison_is_timing_safe(self) -> None:
+        """Token checks go through secrets.compare_digest, never a plain ==."""
+        from unittest import mock
+
+        import routes.common as common
+
+        original = config.ADMIN_TOKEN
+        config.ADMIN_TOKEN = "constant-time-token"
+        try:
+            with mock.patch.object(common.secrets, "compare_digest", return_value=False) as spy:
+                res = self.request(
+                    "POST",
+                    "/api/facilities",
+                    json={"name": "Timing Store", "location": "Time lane"},
+                    headers={"X-Admin-Token": "constant-time-token"},
+                )
+            self.assertEqual(res.status_code, 403)
+            self.assertGreaterEqual(spy.call_count, 1)
+            candidate, expected = spy.call_args.args
+            self.assertEqual(candidate, b"constant-time-token")
+            self.assertEqual(expected, b"constant-time-token")
+        finally:
+            config.ADMIN_TOKEN = original
+
+    def test_barcode_and_batch_number_character_validation(self) -> None:
+        """Unsafe barcode and batch characters are rejected with 422."""
+        expiry = (date.today() + timedelta(days=90)).isoformat()
+        for bad in ("8901234560011<script>", "8901234 560011", "8901234560011;DROP"):
+            res = self.request(
+                "POST",
+                "/api/stock-in",
+                json={"facility_id": 1, "barcode": bad, "units": 1, "expiry_date": expiry},
+            )
+            self.assertEqual(res.status_code, 422, bad)
+
+        bad_batch = self.request(
+            "POST",
+            "/api/stock-in",
+            json={
+                "facility_id": 1,
+                "barcode": "8901234560011",
+                "units": 1,
+                "expiry_date": expiry,
+                "batch_number": "BAD BATCH<>",
+            },
+        )
+        self.assertEqual(bad_batch.status_code, 422)
+
+        # Control characters are stripped, not fatal, so a scanner glitch still works.
+        cleaned = self.request(
+            "POST",
+            "/api/stock-out",
+            json={"facility_id": 1, "barcode": "890\u00001234560011", "units": 1},
+        )
+        self.assertEqual(cleaned.status_code, 200, cleaned.text)
+
+        # The pipe-delimited QR payload still works: only the code part is strict.
+        qr = self.request(
+            "POST",
+            "/api/stock-in",
+            json={
+                "facility_id": 1,
+                "barcode": f"8900000000017|Test Tablet 10mg|12.00|{expiry}",
+                "units": 2,
+            },
+        )
+        self.assertEqual(qr.status_code, 200, qr.text)
+
+    def test_content_security_policy_and_trusted_hosts(self) -> None:
+        """CSP locks the page down and TrustedHost rejects an unknown host."""
+        headers = self.request("GET", "/").headers
+        csp = headers["content-security-policy"]
+        for directive in (
+            "frame-ancestors 'none'",
+            "base-uri 'self'",
+            "form-action 'self'",
+            "object-src 'none'",
+            "default-src 'self'",
+        ):
+            self.assertIn(directive, csp)
+        self.assertEqual(headers["x-frame-options"], "DENY")
+
+        original = config.ALLOWED_HOSTS
+        self.assertEqual(config.ALLOWED_HOSTS, ["*"])
+        config.ALLOWED_HOSTS = ["pharmacy.example"]
+        try:
+            guarded = create_app()
+            blocked = self.request(
+                "GET", "/api/health", app=guarded, headers={"Host": "evil.example"}
+            )
+            self.assertEqual(blocked.status_code, 400)
+            allowed = self.request(
+                "GET", "/api/health", app=guarded, headers={"Host": "pharmacy.example"}
+            )
+            self.assertEqual(allowed.status_code, 200)
+        finally:
+            config.ALLOWED_HOSTS = original
+
+    def test_audit_log_records_security_events(self) -> None:
+        """Resets, facility registrations and transfers leave an audit trail."""
+        with get_db() as conn:
+            med_id = conn.execute(
+                "SELECT id FROM medicines WHERE name = 'Paracetamol 650mg'"
+            ).fetchone()[0]
+
+        with self.assertLogs("pharmacy_check.audit", level="INFO") as captured:
+            reset = self.request("POST", "/api/demo/reset")
+            created = self.request(
+                "POST",
+                "/api/facilities",
+                json={"name": "Audit Trail Store", "location": "Log lane"},
+            )
+            transfer = self.request(
+                "POST",
+                "/api/redistribution/execute",
+                json={
+                    "from_facility_id": 2,
+                    "to_facility_id": 1,
+                    "medicine_id": med_id,
+                    "quantity": 2,
+                },
+            )
+
+        self.assertEqual(reset.status_code, 200)
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertEqual(transfer.status_code, 200, transfer.text)
+        log_text = "\n".join(captured.output)
+        for event in ("demo_reset", "facility_registered", "stock_transfer"):
+            self.assertIn(event, log_text)
 
 
 if __name__ == "__main__":

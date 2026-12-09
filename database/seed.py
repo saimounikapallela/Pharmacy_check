@@ -1,17 +1,53 @@
 """Realistic multi-facility seed data for Pharmacy_check."""
 
+import random
 from datetime import date, datetime, timedelta
 from pathlib import Path
-import random
 
 from database.db import get_db, init_db
 
 # (name, is_primary, location, distance_km, transport_hours, contact, lat, lng)
 FACILITIES_DATA = [
-    ("MedCare Central Pharmacy", 1, "Main Market Road, Block A", 0.0, 0.0, "+91-98100-11220", 17.4120, 78.4740),
-    ("CityHealth Medical Store", 0, "East Wing Avenue, Sector 4", 4.2, 0.5, "+91-98100-22331", 17.4239, 78.4821),
-    ("Apollo Care Depot", 0, "North Civic Hospital Lane", 8.5, 1.0, "+91-98100-33442", 17.4435, 78.4660),
-    ("GreenCross Community Pharmacy", 0, "South Station Square", 14.0, 1.5, "+91-98100-44553", 17.3850, 78.4867),
+    (
+        "MedCare Central Pharmacy",
+        1,
+        "Main Market Road, Block A",
+        0.0,
+        0.0,
+        "+91-98100-11220",
+        17.4120,
+        78.4740,
+    ),
+    (
+        "CityHealth Medical Store",
+        0,
+        "East Wing Avenue, Sector 4",
+        4.2,
+        0.5,
+        "+91-98100-22331",
+        17.4239,
+        78.4821,
+    ),
+    (
+        "Apollo Care Depot",
+        0,
+        "North Civic Hospital Lane",
+        8.5,
+        1.0,
+        "+91-98100-33442",
+        17.4435,
+        78.4660,
+    ),
+    (
+        "GreenCross Community Pharmacy",
+        0,
+        "South Station Square",
+        14.0,
+        1.5,
+        "+91-98100-44553",
+        17.3850,
+        78.4867,
+    ),
 ]
 
 # (barcode, name, generic_name, category, unit_rate, lead_time_days, min_stock_level)
@@ -92,28 +128,60 @@ BATCH_SPECS = [
 # Average daily dispensing per facility (index) and medicine.
 DEMAND_PROFILES = [
     {
-        "Paracetamol 650mg": 14, "Amoxicillin 500mg": 9, "Metformin 500mg": 8,
-        "Insulin Glargine 100IU": 2.2, "Azithromycin 250mg": 2.0, "Atorvastatin 20mg": 4.5,
-        "Salbutamol Inhaler": 2.5, "Omeprazole 20mg": 7, "ORS Electrolytes Pack": 6.5,
-        "Vitamin D3 60000 IU": 3.0, "Orlistat 120mg": 0.25, "Ginkgo Biloba 60mg": 0.2,
+        "Paracetamol 650mg": 14,
+        "Amoxicillin 500mg": 9,
+        "Metformin 500mg": 8,
+        "Insulin Glargine 100IU": 2.2,
+        "Azithromycin 250mg": 2.0,
+        "Atorvastatin 20mg": 4.5,
+        "Salbutamol Inhaler": 2.5,
+        "Omeprazole 20mg": 7,
+        "ORS Electrolytes Pack": 6.5,
+        "Vitamin D3 60000 IU": 3.0,
+        "Orlistat 120mg": 0.25,
+        "Ginkgo Biloba 60mg": 0.2,
     },
     {
-        "Paracetamol 650mg": 10, "Amoxicillin 500mg": 4, "Metformin 500mg": 5,
-        "Insulin Glargine 100IU": 1.0, "Azithromycin 250mg": 5.5, "Atorvastatin 20mg": 3.5,
-        "Salbutamol Inhaler": 1.2, "Omeprazole 20mg": 4.5, "ORS Electrolytes Pack": 4.0,
-        "Vitamin D3 60000 IU": 2.0, "Orlistat 120mg": 0.3, "Ginkgo Biloba 60mg": 0.2,
+        "Paracetamol 650mg": 10,
+        "Amoxicillin 500mg": 4,
+        "Metformin 500mg": 5,
+        "Insulin Glargine 100IU": 1.0,
+        "Azithromycin 250mg": 5.5,
+        "Atorvastatin 20mg": 3.5,
+        "Salbutamol Inhaler": 1.2,
+        "Omeprazole 20mg": 4.5,
+        "ORS Electrolytes Pack": 4.0,
+        "Vitamin D3 60000 IU": 2.0,
+        "Orlistat 120mg": 0.3,
+        "Ginkgo Biloba 60mg": 0.2,
     },
     {
-        "Paracetamol 650mg": 12, "Amoxicillin 500mg": 5, "Metformin 500mg": 6,
-        "Insulin Glargine 100IU": 1.3, "Azithromycin 250mg": 3.5, "Atorvastatin 20mg": 4.0,
-        "Salbutamol Inhaler": 1.5, "Omeprazole 20mg": 6.0, "ORS Electrolytes Pack": 4.8,
-        "Vitamin D3 60000 IU": 2.5, "Orlistat 120mg": 0.2, "Ginkgo Biloba 60mg": 0.15,
+        "Paracetamol 650mg": 12,
+        "Amoxicillin 500mg": 5,
+        "Metformin 500mg": 6,
+        "Insulin Glargine 100IU": 1.3,
+        "Azithromycin 250mg": 3.5,
+        "Atorvastatin 20mg": 4.0,
+        "Salbutamol Inhaler": 1.5,
+        "Omeprazole 20mg": 6.0,
+        "ORS Electrolytes Pack": 4.8,
+        "Vitamin D3 60000 IU": 2.5,
+        "Orlistat 120mg": 0.2,
+        "Ginkgo Biloba 60mg": 0.15,
     },
     {
-        "Paracetamol 650mg": 7, "Amoxicillin 500mg": 3.5, "Metformin 500mg": 4.0,
-        "Insulin Glargine 100IU": 0.8, "Azithromycin 250mg": 2.5, "Atorvastatin 20mg": 3.0,
-        "Salbutamol Inhaler": 2.2, "Omeprazole 20mg": 4.0, "ORS Electrolytes Pack": 3.5,
-        "Vitamin D3 60000 IU": 1.8, "Orlistat 120mg": 0.2, "Ginkgo Biloba 60mg": 0.15,
+        "Paracetamol 650mg": 7,
+        "Amoxicillin 500mg": 3.5,
+        "Metformin 500mg": 4.0,
+        "Insulin Glargine 100IU": 0.8,
+        "Azithromycin 250mg": 2.5,
+        "Atorvastatin 20mg": 3.0,
+        "Salbutamol Inhaler": 2.2,
+        "Omeprazole 20mg": 4.0,
+        "ORS Electrolytes Pack": 3.5,
+        "Vitamin D3 60000 IU": 1.8,
+        "Orlistat 120mg": 0.2,
+        "Ginkgo Biloba 60mg": 0.15,
     },
 ]
 
@@ -141,7 +209,8 @@ def seed_database(db_path: Path | None = None, force_reset: bool = False) -> boo
                 DELETE FROM facilities;
                 DELETE FROM sqlite_sequence
                     WHERE name IN ('facilities', 'medicines', 'batches',
-                                   'stock_movements', 'redistribution_orders', 'procurement_orders');
+                                   'stock_movements', 'redistribution_orders',
+                                   'procurement_orders');
                 """
             )
 
@@ -152,7 +221,9 @@ def seed_database(db_path: Path | None = None, force_reset: bool = False) -> boo
         for row in FACILITIES_DATA:
             cur = conn.execute(
                 """
-                INSERT INTO facilities (name, is_primary, location, distance_km, transport_hours, contact, lat, lng)
+                INSERT INTO facilities
+                    (name, is_primary, location, distance_km, transport_hours, contact,
+                     lat, lng)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 row,
@@ -164,7 +235,9 @@ def seed_database(db_path: Path | None = None, force_reset: bool = False) -> boo
         for row in MEDICINES_DATA:
             cur = conn.execute(
                 """
-                INSERT INTO medicines (barcode, name, generic_name, category, unit_rate, lead_time_days, min_stock_level)
+                INSERT INTO medicines
+                    (barcode, name, generic_name, category, unit_rate, lead_time_days,
+                     min_stock_level)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 row,
@@ -182,7 +255,9 @@ def seed_database(db_path: Path | None = None, force_reset: bool = False) -> boo
             exp_date = (today + timedelta(days=exp_offset)).isoformat()
             cur = conn.execute(
                 """
-                INSERT INTO batches (facility_id, medicine_id, batch_number, quantity, expiry_date, purchase_rate, received_at)
+                INSERT INTO batches
+                    (facility_id, medicine_id, batch_number, quantity, expiry_date,
+                     purchase_rate, received_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (fac_id, med_id, batch_no, qty, exp_date, rate, received_ts),
@@ -190,10 +265,20 @@ def seed_database(db_path: Path | None = None, force_reset: bool = False) -> boo
             batch_lookup.setdefault((fac_id, med_id), cur.lastrowid)
             conn.execute(
                 """
-                INSERT INTO stock_movements (facility_id, medicine_id, batch_id, movement_type, quantity, unit_rate, notes, created_at)
+                INSERT INTO stock_movements
+                    (facility_id, medicine_id, batch_id, movement_type, quantity,
+                     unit_rate, notes, created_at)
                 VALUES (?, ?, ?, 'IN', ?, ?, ?, ?)
                 """,
-                (fac_id, med_id, cur.lastrowid, qty, rate, f"Initial stock batch {batch_no}", received_ts),
+                (
+                    fac_id,
+                    med_id,
+                    cur.lastrowid,
+                    qty,
+                    rate,
+                    f"Initial stock batch {batch_no}",
+                    received_ts,
+                ),
             )
 
         for days_ago in range(29, -1, -1):
@@ -206,18 +291,24 @@ def seed_database(db_path: Path | None = None, force_reset: bool = False) -> boo
                     if expected < 1.0:
                         qty = 1 if rng.random() < expected else 0
                     else:
-                        qty = max(0, int(round(expected + rng.uniform(-0.35 * expected, 0.35 * expected))))
+                        qty = max(
+                            0, int(round(expected + rng.uniform(-0.35 * expected, 0.35 * expected)))
+                        )
                     if qty <= 0:
                         continue
                     med_id = med_ids[med_name]
                     rate = med_rates[med_name]
                     batch_id = batch_lookup[(fac_id, med_id)]
-                    ts = datetime.combine(sale_day, datetime.min.time()).replace(
-                        hour=rng.randint(9, 20), minute=rng.randint(0, 59)
-                    ).isoformat()
+                    ts = (
+                        datetime.combine(sale_day, datetime.min.time())
+                        .replace(hour=rng.randint(9, 20), minute=rng.randint(0, 59))
+                        .isoformat()
+                    )
                     conn.execute(
                         """
-                        INSERT INTO stock_movements (facility_id, medicine_id, batch_id, movement_type, quantity, unit_rate, notes, created_at)
+                        INSERT INTO stock_movements
+                            (facility_id, medicine_id, batch_id, movement_type, quantity,
+                             unit_rate, notes, created_at)
                         VALUES (?, ?, ?, 'OUT', ?, ?, 'Customer dispensing', ?)
                         """,
                         (fac_id, med_id, batch_id, qty, rate, ts),

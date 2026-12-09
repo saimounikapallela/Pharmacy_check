@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#071a2e" />
   <title>Pharmacy_check — Medicine Supply Intelligence</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230d9488'/%3E%3Cpath d='M13 6h6v7h7v6h-7v7h-6v-7H6v-6h7z' fill='%23eafffb'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/static/css/styles.css?v=2.2.0" />
-  <script src="/static/vendor/chart.umd.min.js?v=2.2.0" defer></script>
-  <script src="/static/vendor/html5-qrcode.min.js?v=2.2.0" defer></script>
+  <link rel="stylesheet" href="/static/css/styles.css?v=2.3.0" />
+  <script src="/static/vendor/chart.umd.min.js?v=2.3.0" defer></script>
+  <!-- html5-qrcode is lazy-loaded by scanner.js on first camera use (375 KB). -->
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -226,7 +226,7 @@
                   </button>
                 </div>
               </div>
-              <div class="chart-box chart-box-lg"><canvas id="chart-trend" role="img" aria-label="14-day consumption trend"></canvas></div>
+              <div class="chart-box chart-box-lg"><canvas width="600" height="300" id="chart-trend" role="img" aria-label="14-day consumption trend"></canvas></div>
               <div class="panel-foot" id="trend-foot">—</div>
             </section>
 
@@ -237,7 +237,7 @@
                   <h2 class="panel-title">Expiry status mix</h2>
                 </div>
               </div>
-              <div class="chart-box chart-box-lg"><canvas id="chart-expiry-pie" role="img" aria-label="Expiry status breakdown"></canvas></div>
+              <div class="chart-box chart-box-lg"><canvas width="600" height="300" id="chart-expiry-pie" role="img" aria-label="Expiry status breakdown"></canvas></div>
               <div class="panel-foot">FEFO batches compared against today</div>
             </section>
 
@@ -248,7 +248,7 @@
                   <h2 class="panel-title">Units by expiry window</h2>
                 </div>
               </div>
-              <div class="chart-box"><canvas id="chart-expiry-timeline" role="img" aria-label="Units by expiry window"></canvas></div>
+              <div class="chart-box"><canvas width="600" height="300" id="chart-expiry-timeline" role="img" aria-label="Units by expiry window"></canvas></div>
             </section>
 
             <section class="panel">
@@ -258,7 +258,7 @@
                   <h2 class="panel-title">Usage classification</h2>
                 </div>
               </div>
-              <div class="chart-box"><canvas id="chart-demand-pie" role="img" aria-label="Demand classification"></canvas></div>
+              <div class="chart-box"><canvas width="600" height="300" id="chart-demand-pie" role="img" aria-label="Demand classification"></canvas></div>
             </section>
 
             <section class="panel panel-wide">
@@ -269,7 +269,7 @@
                 </div>
                 <button class="btn btn-ghost btn-sm" data-goto="procurement">Open procurement <svg class="icon"><use href="#i-arrow"></use></svg></button>
               </div>
-              <div class="chart-box"><canvas id="chart-demand-bar" role="img" aria-label="High demand versus least bought medicines"></canvas></div>
+              <div class="chart-box"><canvas width="600" height="300" id="chart-demand-bar" role="img" aria-label="High demand versus least bought medicines"></canvas></div>
               <div id="demand-summary-lists" class="demand-lists"></div>
             </section>
 
@@ -618,7 +618,7 @@
               </div>
               <span class="badge badge-neutral">Current facility</span>
             </div>
-            <div class="chart-box"><canvas id="chart-expiry-horizon" role="img" aria-label="At-risk units by expiry window"></canvas></div>
+            <div class="chart-box"><canvas width="600" height="300" id="chart-expiry-horizon" role="img" aria-label="At-risk units by expiry window"></canvas></div>
           </section>
 
           <section class="panel table-card">
@@ -676,7 +676,7 @@
             </div>
             <div class="map-layout">
               <div class="map-wrap">
-                <svg id="network-map" role="img" aria-label="Facility network stock health map"></svg>
+                <svg id="network-map" role="img" width="720" height="380" aria-label="Facility network stock health map"></svg>
                 <div class="map-legend">
                   <span><i class="legend-dot is-healthy"></i>Healthy</span>
                   <span><i class="legend-dot is-warning"></i>Alerts</span>
@@ -901,7 +901,7 @@
                   <h2 class="panel-title">Stockout risk distribution</h2>
                 </div>
               </div>
-              <div class="chart-box"><canvas id="chart-intel-risk" role="img" aria-label="Stockout risk distribution"></canvas></div>
+              <div class="chart-box"><canvas width="600" height="300" id="chart-intel-risk" role="img" aria-label="Stockout risk distribution"></canvas></div>
             </section>
 
             <section class="panel">
@@ -911,7 +911,7 @@
                   <h2 class="panel-title">Most at-risk medicines</h2>
                 </div>
               </div>
-              <div class="chart-box"><canvas id="chart-intel-cover" role="img" aria-label="Days of stock cover versus lead time"></canvas></div>
+              <div class="chart-box"><canvas width="600" height="300" id="chart-intel-cover" role="img" aria-label="Days of stock cover versus lead time"></canvas></div>
             </section>
           </div>
 
@@ -956,9 +956,9 @@
     </div>
   </div>
 
-  <script src="/static/js/api.js?v=2.2.0" defer></script>
-  <script src="/static/js/scanner.js?v=2.2.0" defer></script>
-  <script src="/static/js/charts.js?v=2.2.0" defer></script>
-  <script type="module" src="/static/js/app.js?v=2.2.0"></script>
+  <script src="/static/js/api.js?v=2.3.0" defer></script>
+  <script src="/static/js/scanner.js?v=2.3.0" defer></script>
+  <script src="/static/js/charts.js?v=2.3.0" defer></script>
+  <script type="module" src="/static/js/app.js?v=2.3.0" defer></script>
 </body>
 </html>

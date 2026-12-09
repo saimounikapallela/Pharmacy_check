@@ -1,27 +1,19 @@
 /* Typed fetch wrappers for the Pharmacy_check FastAPI endpoints. */
 
 window.PharmacyAPI = (() => {
-  const ADMIN_TOKEN_KEY = "pharmacy_admin_token";
-
   /**
-   * Build request headers. Mutating calls carry X-Admin-Token when the
-   * deployment requires it; the value is read from sessionStorage so it is
-   * never written into the HTML.
+   * Build request headers. Writes carry no secret: the browser sends the
+   * HttpOnly admin session cookie, which JavaScript cannot read or copy.
    */
   function buildHeaders(options) {
-    const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
-    if (options.method && options.method !== "GET") {
-      const token = window.sessionStorage.getItem(ADMIN_TOKEN_KEY);
-      if (token) headers["X-Admin-Token"] = token;
-    }
-    return headers;
+    return { "Content-Type": "application/json", ...(options.headers || {}) };
   }
 
   async function request(url, options = {}) {
     const headers = buildHeaders(options);
     let response;
     try {
-      response = await fetch(url, { ...options, headers });
+      response = await fetch(url, { credentials: "same-origin", ...options, headers });
     } catch (_error) {
       throw new Error("Cannot reach the inventory service. Check that the server is running.");
     }
@@ -48,6 +40,13 @@ window.PharmacyAPI = (() => {
       .join("&");
 
   return {
+    /**
+     * Exchange the admin token for an HttpOnly, SameSite=Strict session cookie.
+     * The token is sent once and is never stored by the page.
+     * @param {string} token
+     */
+    createSession: (token) =>
+      request("/api/auth/session", { method: "POST", body: JSON.stringify({ token: token || "" }) }),
     getHealth: () => request("/api/health"),
     getFacilities: () => request("/api/facilities"),
     createFacility: (payload) => request("/api/facilities", { method: "POST", body: JSON.stringify(payload) }),

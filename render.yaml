@@ -14,3 +14,16 @@ services:
         value: 3.12.6
       - key: PHARMACY_DB_PATH
         value: /tmp/pharmacy.db
+      - key: PHARMACY_ENV
+        value: production
+      - key: ALLOWED_HOSTS
+        value: .onrender.com,localhost,127.0.0.1
+      # Demo usability: PHARMACY_ADMIN_TOKEN and PHARMACY_DEMO_RESET_TOKEN are
+      # deliberately not set here, so the public demo stays interactive and
+      # never returns 403. To harden a fork, add them in the Render dashboard
+      # (Environment) or uncomment the block below:
+      #
+      # - key: PHARMACY_DEMO_RESET_TOKEN
+      #   generateValue: true
+      # - key: PHARMACY_ADMIN_TOKEN
+      #   generateValue: true

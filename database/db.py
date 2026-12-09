@@ -1,14 +1,14 @@
 """SQLite connection management, schema initialization and lightweight migrations."""
 
+import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-import sqlite3
-from typing import Iterator
 
 import config
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def get_db_path() -> Path:
@@ -24,8 +24,12 @@ def connect(db_path: Path | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA journal_mode = WAL;")
+    # NORMAL is durable with WAL and avoids an fsync on every commit.
     conn.execute("PRAGMA synchronous = NORMAL;")
     conn.execute("PRAGMA busy_timeout = 5000;")
+    # 16 MB page cache and in-memory temp tables keep sorts and lookups fast.
+    conn.execute("PRAGMA cache_size = -16000;")
+    conn.execute("PRAGMA temp_store = MEMORY;")
     return conn
 
 
@@ -103,7 +107,8 @@ CREATE TABLE IF NOT EXISTS stock_movements (
     facility_id INTEGER NOT NULL,
     medicine_id INTEGER NOT NULL,
     batch_id INTEGER,
-    movement_type TEXT NOT NULL CHECK (movement_type IN ('IN', 'OUT', 'TRANSFER_IN', 'TRANSFER_OUT')),
+    movement_type TEXT NOT NULL
+        CHECK (movement_type IN ('IN', 'OUT', 'TRANSFER_IN', 'TRANSFER_OUT')),
     quantity INTEGER NOT NULL CHECK (quantity > 0),
     unit_rate REAL NOT NULL,
     notes TEXT NOT NULL DEFAULT '',
@@ -153,11 +158,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_batches_natural
     ON batches(facility_id, medicine_id, batch_number, expiry_date);
 CREATE INDEX IF NOT EXISTS idx_movements_facility_date ON stock_movements(facility_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_movements_medicine_date ON stock_movements(medicine_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_medicines_barcode ON medicines(barcode);
+-- `barcode` is the medicine code column in this schema, so this index serves
+-- both /api/barcode lookups and the scanner quick-pick list.
+CREATE INDEX IF NOT EXISTS idx_medicines_code ON medicines(barcode);
 CREATE INDEX IF NOT EXISTS idx_redistribution_created ON redistribution_orders(created_at);
 CREATE INDEX IF NOT EXISTS idx_redistribution_medicine ON redistribution_orders(medicine_id);
-CREATE INDEX IF NOT EXISTS idx_batches_facility_expiry ON batches(facility_id, expiry_date);
+CREATE INDEX IF NOT EXISTS idx_batches_fac_exp ON batches(facility_id, expiry_date);
 CREATE INDEX IF NOT EXISTS idx_batches_medicine_expiry ON batches(medicine_id, expiry_date);
+CREATE INDEX IF NOT EXISTS idx_movements_fac_med ON stock_movements(facility_id, medicine_id);
 CREATE INDEX IF NOT EXISTS idx_movements_type_fac_med_date
     ON stock_movements(movement_type, facility_id, medicine_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_procurement_facility ON procurement_orders(facility_id, created_at);

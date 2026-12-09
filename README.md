@@ -113,7 +113,8 @@ Pharmacy_check/
 ├── services/
 │   ├── inventory_service.py    Expiry classification, FEFO movement, barcode parsing
 │   ├── intelligence_engine.py  Metrics, risk, expiry, redistribution, procurement, decisions
-│   └── network_service.py      Facility health, map overview, atomic transfers
+│   ├── network_service.py      Facility health, map overview, atomic transfers
+│   └── cache.py                5-second TTL cache for dashboard and summary payloads
 ├── static/
 │   ├── css/styles.css          Navy / teal / white design system
 │   ├── js/api.js               Fetch wrappers with consistent error messages
@@ -127,24 +128,36 @@ Pharmacy_check/
 │   ├── js/modules/inventory.js  Inventory, stock-in/out, scanner, expiry
 │   ├── js/modules/network.js    Network search, SVG map, transfers
 │   ├── js/modules/intelligence.js Dashboard, procurement, stockout
-│   └── vendor/                 Local chart.umd.min.js and html5-qrcode.min.js
+│   └── vendor/                 Local chart.umd.min.js and html5-qrcode.min.js (lazy-loaded)
 ├── templates/index.html        Application shell and all nine views
 └── tests/test_pharmacy.py      Backend, API, FEFO, intelligence and regression tests
 ```
 
-**Database.** SQLite with WAL journaling, a 5-second busy timeout and foreign keys enforced.
+**Database.** SQLite with WAL journaling, `synchronous = NORMAL`, a 5-second busy timeout, a 16 MB
+page cache (`cache_size = -16000`), in-memory temp tables and foreign keys enforced.
 Tables: `facilities`, `medicines`, `batches`, `stock_movements`, `redistribution_orders`,
 `procurement_orders`, plus `schema_migrations` for additive migrations (older databases gain the
 facility coordinate columns on startup). A unique index on
 `(facility_id, medicine_id, batch_number, expiry_date)` prevents duplicate batches.
 
 **Performance.** A dashboard request computes the facility × medicine metric table once and passes
-it to every intelligence module instead of rescanning the database per module.
+it to every intelligence module instead of rescanning the database per module. `GET /api/dashboard`
+and `GET /api/intelligence/summary` are cached in process for 5 seconds (`config.ANALYTICS_CACHE_TTL_SECONDS`),
+and every successful write clears the cache, so repeated view switches cost microseconds and stock
+changes appear at once. Composite indexes cover `batches(facility_id, expiry_date)`,
+`stock_movements(facility_id, medicine_id)`, `medicines(barcode)` and the existing
+`(movement_type, facility_id, medicine_id, created_at)` scan.
 
-**Offline readiness.** The page makes no third-party network requests. Chart.js and
-`html5-qrcode` are served from `static/vendor/`, fonts use system stacks, and the CSP allows only
-same-origin scripts, styles, fonts and connections. Load the page once from the app server and the
-whole dashboard, including camera scanning where the browser supports it, works without internet.
+All HTML, CSS, JS and JSON responses at or above 500 bytes are gzip-compressed. Cache-Control is
+`public, max-age=31536000, immutable` for `static/vendor/*` (versioned filenames), `public, max-age=86400`
+for other static assets, and `no-store` for `/api/*`.
+
+**Offline readiness.** The page makes no third-party network requests. Chart.js is served from
+`static/vendor/`; `html5-qrcode` lives there too but loads only when the user opens the scanner or
+clicks a Camera button, so the first page load stays light. Fonts use system stacks and the CSP
+allows only same-origin scripts, styles, fonts and connections. Load the page once from the app
+server and the whole dashboard, including camera scanning where the browser supports it, works
+without internet.
 
 ---
 
@@ -199,32 +212,76 @@ Optional environment variables:
 | `PHARMACY_CURRENCY` | `₹` | Display currency for simulated prices |
 | `PHARMACY_ENABLE_DOCS` | off | Serve `/docs`, `/redoc` and `/openapi.json` |
 | `PHARMACY_DEMO_RESET_TOKEN` | unset | Require `X-Demo-Token` on `POST /api/demo/reset` |
-| `PHARMACY_ADMIN_TOKEN` | unset | Require `X-Admin-Token` on `/api/stock-in`, `/api/stock-out`, `/api/redistribution/execute`, `/api/procurement/create` and `/api/demo/reset` |
+| `PHARMACY_ADMIN_TOKEN` | unset | Require an admin token or session on every mutating endpoint |
+| `ALLOWED_HOSTS` | unset | Comma-separated host list for `TrustedHostMiddleware` |
+| `PHARMACY_ENV` | unset | `production` locks `ALLOWED_HOSTS` to `localhost,127.0.0.1,.onrender.com` |
 | `PHARMACY_WRITE_RATE_LIMIT` | `60` | Max writes per minute per client and path (`0` disables) |
 | `LOG_LEVEL` | `WARNING` | Root log level; application logs stay at `INFO` |
 
 ## Security posture
 
-- Dependencies are pinned to exact tested versions in `requirements.txt`.
-- When `PHARMACY_ADMIN_TOKEN` is set, every mutating endpoint except facility registration needs
-  the matching `X-Admin-Token` header and returns `403` otherwise. Unset, the demo stays open.
-  The browser UI sends the header from `sessionStorage`:
-  `sessionStorage.setItem("pharmacy_admin_token", "<token>")`.
+- Dependencies are pinned to exact tested versions in `requirements.txt`. Audit them with
+  `python -m pip_audit -r requirements.txt`; install a hash-pinned lock with
+  `python -m pip install --require-hashes -r requirements.lock`.
+- `PHARMACY_ADMIN_TOKEN` and `PHARMACY_DEMO_RESET_TOKEN` default to `None`. With no token set, the
+  public demo stays interactive and never returns `403`.
+- When `PHARMACY_ADMIN_TOKEN` is set, every mutating endpoint (`/api/facilities`, `/api/stock-in`,
+  `/api/stock-out`, `/api/redistribution/execute`, `/api/procurement/create`, `/api/demo/reset`)
+  needs a matching `X-Admin-Token` header or a signed-in session and returns `403` otherwise.
+- `POST /api/auth/session` exchanges the admin token for an `HttpOnly; SameSite=Strict; Path=/`
+  cookie that holds a SHA-256 digest, never the token. The browser UI sends the cookie
+  (`credentials: "same-origin"`) and keeps no secret in `sessionStorage`; API clients keep using
+  the `X-Admin-Token` header. Token checks use `secrets.compare_digest`, and the cookie is marked
+  `Secure` on HTTPS deployments.
+- Security events are written by `services/audit.py` as one-line `key=value` records: rejected
+  tokens with client IP, session logins, demo resets, facility registrations, stock-in/out,
+  transfers, procurement orders, cross-site write denials and rate-limit hits. Tokens and stack
+  traces are never logged.
 - Request models use Pydantic `Field` bounds: identifiers `ge=1`, quantities `1..100000`,
-  rates `gt=0`, and text `max_length` limits on every free-form string.
-- Every response carries CSP, `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`
-  and `Permissions-Policy`; `/api/*` responses are `no-store`. The CSP allows same-origin assets
-  only — no CDN, font host or third-party script origin.
+  rates `gt=0`, and text `max_length` limits on every free-form string. Control characters are
+  stripped from all free text, barcodes must match `^[A-Za-z0-9|._-]+$` and batch numbers
+  `^[A-Za-z0-9._/-]*$`; anything else returns `422`.
+- `TrustedHostMiddleware` validates the `Host` header. `ALLOWED_HOSTS` sets the list; with it
+  unset a local demo accepts any host, and `PHARMACY_ENV=production` (or a Render deployment)
+  locks the list to `localhost,127.0.0.1,.onrender.com`.
+- Every response carries CSP (`default-src 'self'`, `base-uri 'self'`, `form-action 'self'`,
+  `frame-ancestors 'none'`, `object-src 'none'`), `X-Content-Type-Options`, `Referrer-Policy`,
+  `X-Frame-Options` and `Permissions-Policy`; `/api/*` responses are `no-store` and static assets
+  carry long-lived public caching. The CSP allows same-origin assets only.
 - Writes (`POST`-style) reject cross-site `Origin`/`Sec-Fetch-Site` values and are throttled.
 - API documentation is off by default and enabled per deployment with `PHARMACY_ENABLE_DOCS=1`.
 - A stock-in no longer changes the catalogue price unless `update_catalogue_rate` is sent, so
   delivery rates cannot silently revalue existing stock.
 - Stock mutations run under `BEGIN IMMEDIATE`; conflicting writes return `409` instead of `503`.
-- SQLite errors return a generic `503` message — no tracebacks or connection details reach clients.
+- SQLite and unexpected errors return a generic `500`/`503` message — no tracebacks or connection
+  details reach clients.
 - `X-Frame-Options: DENY` means the app cannot be embedded in an iframe; open the URL directly.
 
 A full audit of the defects found and fixed, with the measurements behind each item, is in
 [`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md).
+
+## Code quality
+
+- Every business threshold and formula weight lives in `config.py` with a descriptive name:
+  `BURN_WEIGHT_7D`/`BURN_WEIGHT_30D`, `RISK_CRITICAL_DAYS`/`RISK_WARNING_DAYS`/`RISK_WATCH_DAYS`,
+  `RISK_MIN_STOCK_FLOOR`, `PROCUREMENT_TARGET_COVER_DAYS`, `REDISTRIBUTION_SHELF_BUFFER_DAYS`,
+  the demand tiers and the redistribution offer limits. Services import them; no formula carries a
+  bare magic number.
+- `services/intelligence_engine.py` and `services/inventory_service.py` are split into small
+  single-purpose helpers (`_calculate_daily_burn`, `_classify_stockout_risk`, `_score_donor_candidate`,
+  `_upsert_batch`, `_deduct_sellable_batches`, ...). The public function of each module only
+  orchestrates those helpers.
+- `pyproject.toml` configures Ruff with `line-length = 100` and the `E`, `F`, `W`, `I`, `B`, `UP`
+  and `SIM` rule sets, plus the formatter settings:
+
+```bash
+pip install ruff
+ruff check .          # zero warnings
+ruff format --check . # already formatted
+```
+- Every module, public function and helper carries a docstring or a JSDoc block that states its
+  parameters and return shape. JavaScript helpers keep `try/catch` around every API call and fall
+  back to a toast or an empty state instead of throwing into the console.
 
 ## Tests
 
@@ -232,7 +289,7 @@ A full audit of the defects found and fixed, with the measurements behind each i
 python -m unittest discover -s tests -v
 ```
 
-The suite (32 tests) covers expiry classification boundaries, barcode registration, stock-in
+The suite (43 tests) covers expiry classification boundaries, barcode registration, stock-in
 validation, FEFO dispensing and expired-stock blocking, inventory filters and error contracts,
 dashboard KPI invariants, value-at-risk consistency, redistribution invariants, facility health and
 map contracts, procurement persistence, duplicate-facility rejection, the demo-reset ID regression,
@@ -240,13 +297,22 @@ catalogue-pricing regressions, filter/badge consistency, LIKE-wildcard escaping,
 security headers, docs gating, cross-site write rejection, transfer validation, concurrent
 double-spend, the write rate limiter, stock-out alert payloads, inventory/stockout pagination,
 HTML accessibility semantics (alert roles, live regions, labels, SVG roles), admin-token
-protection on every write endpoint, offline-only asset loading and exact dependency pinning.
+protection on every write endpoint, `403` on facility registration without a valid token,
+timing-safe token comparison, the HttpOnly/SameSite session cookie login, `422` on unsafe barcode
+and batch characters, CSP directives with TrustedHost rejection, the security audit trail,
+same-origin writes behind a host-rewriting proxy, offline-only asset loading, exact dependency
+pinning, gzip
+compression, static `Cache-Control` policies, dashboard/summary cache invalidation after stock
+writes, the TTL cache, lazy camera-library loading and 200 ms search debouncing.
 
 ## Notes and limitations
 
 - Data is simulated and prices are illustrative; the currency label is configurable.
-- Authentication and multi-user roles are out of scope for this hackathon build; the demo-reset
-  token and write throttling are the interim controls on mutating endpoints.
+- Authentication and multi-user roles are out of scope for this hackathon build; the optional
+  admin token, session cookie and write throttling are the interim controls on mutating endpoints.
+  `render.yaml` intentionally leaves both tokens unset so the public demo stays usable — add
+  `PHARMACY_DEMO_RESET_TOKEN` / `PHARMACY_ADMIN_TOKEN` (Render `generateValue: true`) before you
+  expose a non-demo deployment.
 - Inventory and stockout endpoints page by default at 100 rows with `limit`/`offset`; the UI
   requests the default page, so add paging controls before the catalogue grows past that size.
 - Every dependency is pinned to an exact version. A hash-pinned lockfile (`pip-compile --generate-hashes`)

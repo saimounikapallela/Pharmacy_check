@@ -1,8 +1,36 @@
 /* Camera (html5-qrcode) + USB keyboard-wedge barcode scanning support */
 
 window.PharmacyScanner = (() => {
+  const QR_LIBRARY_URL = "/static/vendor/html5-qrcode.min.js";
   let activeScanner = null;
   let activeReaderId = null;
+  let qrLibraryPromise = null;
+
+  /**
+   * Load the 375 KB html5-qrcode library on first camera use.
+   * The initial page load never downloads it, so the app starts faster.
+   * @returns {Promise<typeof window.Html5Qrcode>}
+   */
+  function loadQrLibrary() {
+    if (window.Html5Qrcode) return Promise.resolve(window.Html5Qrcode);
+    if (!qrLibraryPromise) {
+      qrLibraryPromise = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = QR_LIBRARY_URL;
+        script.async = true;
+        script.onload = () => {
+          if (window.Html5Qrcode) resolve(window.Html5Qrcode);
+          else reject(new Error("Camera library did not initialise."));
+        };
+        script.onerror = () => {
+          qrLibraryPromise = null;
+          reject(new Error("Camera library unavailable offline."));
+        };
+        document.head.append(script);
+      });
+    }
+    return qrLibraryPromise;
+  }
 
   async function stopCamera() {
     if (activeScanner) {
@@ -28,8 +56,12 @@ window.PharmacyScanner = (() => {
     }
     await stopCamera();
 
-    if (typeof window.Html5Qrcode === "undefined") {
-      onError("Camera library unavailable offline. Use a USB scanner or type/pick a barcode.");
+    try {
+      await loadQrLibrary();
+    } catch (err) {
+      onError(
+        `${err?.message || "Camera library unavailable offline."} Use a USB scanner or type/pick a barcode.`
+      );
       return false;
     }
 
@@ -77,6 +109,7 @@ window.PharmacyScanner = (() => {
   }
 
   return {
+    loadQrLibrary,
     stopCamera,
     toggleCamera,
     bindBarcodeInput,

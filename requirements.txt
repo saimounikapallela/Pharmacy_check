@@ -1,3 +1,10 @@
+# Pharmacy_check runtime dependencies.
+# Every version is exact: no ranges, no loose lower bounds.
+# Audit this file before a deploy:
+#   python -m pip install pip-audit
+#   python -m pip_audit -r requirements.txt
+# For hash-pinned installs use:
+#   python -m pip install --require-hashes -r requirements.lock
 fastapi==0.166.0
 uvicorn==0.56.0
 jinja2==3.1.6
