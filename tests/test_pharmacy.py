@@ -1,6 +1,7 @@
 """Automated test suite for Pharmacy_check backend, FEFO POS, network & intelligence engine."""
 
 import asyncio
+import os
 import sqlite3
 import sys
 import tempfile
@@ -1218,6 +1219,27 @@ class PharmacyCheckTestCase(unittest.TestCase):
             self.assertEqual(allowed.status_code, 200)
         finally:
             config.ALLOWED_HOSTS = original
+
+    def test_allowed_hosts_accepts_leading_dot_entry(self) -> None:
+        """A leading-dot ALLOWED_HOSTS entry accepts any subdomain of that domain."""
+        original_env = os.environ.get("ALLOWED_HOSTS")
+        original_hosts = config.ALLOWED_HOSTS
+        os.environ["ALLOWED_HOSTS"] = ".example.com,localhost"
+        try:
+            hosts = config._allowed_hosts()
+            self.assertEqual(hosts, ["*.example.com", "localhost"])
+            config.ALLOWED_HOSTS = hosts
+            guarded = create_app()
+            allowed = self.request(
+                "GET", "/api/health", app=guarded, headers={"Host": "shop.example.com"}
+            )
+            self.assertEqual(allowed.status_code, 200)
+        finally:
+            config.ALLOWED_HOSTS = original_hosts
+            if original_env is None:
+                os.environ.pop("ALLOWED_HOSTS", None)
+            else:
+                os.environ["ALLOWED_HOSTS"] = original_env
 
     def test_audit_log_records_security_events(self) -> None:
         """Resets, facility registrations and transfers leave an audit trail."""

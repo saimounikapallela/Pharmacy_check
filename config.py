@@ -68,6 +68,15 @@ def _optional_secret(name: str) -> str | None:
     return raw or None
 
 
+def _normalise_host(host: str) -> str:
+    """Turn a leading-dot host such as ``.onrender.com`` into ``*.onrender.com``.
+
+    TrustedHostMiddleware only treats ``*`` and ``*.domain`` entries as wildcards,
+    so a bare leading dot would reject every real host name.
+    """
+    return f"*{host}" if host.startswith(".") else host
+
+
 def _allowed_hosts() -> list[str]:
     """Return the hosts TrustedHostMiddleware accepts.
 
@@ -79,13 +88,13 @@ def _allowed_hosts() -> list[str]:
     if raw:
         hosts = [host.strip() for host in raw.split(",") if host.strip()]
         if hosts:
-            return hosts
+            return [_normalise_host(host) for host in hosts]
     production = os.environ.get("PHARMACY_ENV", "").strip().lower() in {
         "prod",
         "production",
     } or bool(os.environ.get("RENDER"))
     if production:
-        return ["localhost", "127.0.0.1", ".onrender.com"]
+        return ["localhost", "127.0.0.1", "*.onrender.com"]
     return ["*"]
 
 

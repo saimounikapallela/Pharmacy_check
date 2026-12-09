@@ -213,7 +213,7 @@ Optional environment variables:
 | `PHARMACY_ENABLE_DOCS` | off | Serve `/docs`, `/redoc` and `/openapi.json` |
 | `PHARMACY_DEMO_RESET_TOKEN` | unset | Require `X-Demo-Token` on `POST /api/demo/reset` |
 | `PHARMACY_ADMIN_TOKEN` | unset | Require an admin token or session on every mutating endpoint |
-| `ALLOWED_HOSTS` | unset | Comma-separated host list for `TrustedHostMiddleware` |
+| `ALLOWED_HOSTS` | unset | Comma-separated host list for `TrustedHostMiddleware`; a leading dot (`.onrender.com`) accepts any subdomain |
 | `PHARMACY_ENV` | unset | `production` locks `ALLOWED_HOSTS` to `localhost,127.0.0.1,.onrender.com` |
 | `PHARMACY_WRITE_RATE_LIMIT` | `60` | Max writes per minute per client and path (`0` disables) |
 | `LOG_LEVEL` | `WARNING` | Root log level; application logs stay at `INFO` |
@@ -289,7 +289,7 @@ ruff format --check . # already formatted
 python -m unittest discover -s tests -v
 ```
 
-The suite (43 tests) covers expiry classification boundaries, barcode registration, stock-in
+The suite (44 tests) covers expiry classification boundaries, barcode registration, stock-in
 validation, FEFO dispensing and expired-stock blocking, inventory filters and error contracts,
 dashboard KPI invariants, value-at-risk consistency, redistribution invariants, facility health and
 map contracts, procurement persistence, duplicate-facility rejection, the demo-reset ID regression,
