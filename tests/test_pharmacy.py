@@ -2,7 +2,9 @@
 
 import asyncio
 from datetime import date, timedelta
+from html.parser import HTMLParser
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import tempfile
@@ -21,6 +23,24 @@ from database.db import get_db  # noqa: E402
 from database.seed import seed_database  # noqa: E402
 from services.inventory_service import classify_expiry  # noqa: E402
 from services.network_service import execute_redistribution  # noqa: E402
+
+
+class _FormControlCollector(HTMLParser):
+    """Collect form controls and the labels that name them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.controls: list[dict[str, str]] = []
+        self.label_targets: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {key: value or "" for key, value in attrs}
+        if tag == "label" and values.get("for"):
+            self.label_targets.add(values["for"])
+        if tag in ("input", "select", "textarea"):
+            if values.get("type") == "hidden":
+                return
+            self.controls.append(values)
 
 
 class PharmacyCheckTestCase(unittest.TestCase):
@@ -636,6 +656,137 @@ class PharmacyCheckTestCase(unittest.TestCase):
         self.assertLessEqual(moved, available, "transfers must not exceed the surplus")
         self.assertEqual(negatives, 0)
         self.assertEqual(outcomes.count("ok"), 1)
+
+    def test_stock_out_stock_alert_payloads(self) -> None:
+        """Dispensing returns OUT OF STOCK and LOW STOCK alerts with real counts."""
+        sold_out = self.request(
+            "POST",
+            "/api/stock-out",
+            json={"facility_id": 1, "barcode": "8901234560042", "units": 4},
+        )
+        self.assertEqual(sold_out.status_code, 200, sold_out.text)
+        body = sold_out.json()
+        self.assertEqual(body["inventory"]["usable_units"], 0)
+        alert = body["stock_alert"]
+        self.assertIsNotNone(alert)
+        self.assertEqual(alert["status"], "out_of_stock")
+        self.assertEqual(alert["level"], "critical")
+        self.assertEqual(alert["title"], "OUT OF STOCK")
+        self.assertEqual(alert["usable_units"], 0)
+        self.assertIn("OUT OF STOCK", body["low_stock_alert"])
+
+        lookup = self.request("GET", "/api/barcode/8901234560042?facility_id=1")
+        self.assertEqual(lookup.status_code, 200)
+        self.assertEqual(lookup.json()["stock_alert"]["status"], "out_of_stock")
+
+        low = self.request(
+            "POST",
+            "/api/stock-out",
+            json={"facility_id": 1, "barcode": "8901234560011", "units": 96},
+        )
+        self.assertEqual(low.status_code, 200, low.text)
+        low_body = low.json()
+        self.assertEqual(low_body["inventory"]["usable_units"], 79)
+        low_alert = low_body["stock_alert"]
+        self.assertEqual(low_alert["status"], "low_stock")
+        self.assertEqual(low_alert["level"], "warning")
+        self.assertEqual(low_alert["title"], "LOW STOCK WARNING")
+        self.assertEqual(low_alert["min_stock_level"], 80)
+        self.assertIn("79", low_alert["message"])
+
+        healthy = self.request("GET", "/api/barcode/8901234560080?facility_id=1")
+        self.assertIsNone(healthy.json()["stock_alert"])
+
+    def test_pagination_parameters_on_inventory_and_stockout(self) -> None:
+        """Inventory and stockout endpoints honour limit/offset and report totals."""
+        full = self.request("GET", "/api/inventory?facility_id=1").json()
+        total = full["count"]
+        self.assertGreater(total, 3)
+        self.assertEqual(full["total"], total)
+        self.assertFalse(full["has_more"])
+
+        page = self.request("GET", "/api/inventory?facility_id=1&limit=3&offset=2").json()
+        self.assertEqual(len(page["items"]), 3)
+        self.assertEqual(page["count"], 3)
+        self.assertEqual(page["total"], total)
+        self.assertEqual(page["offset"], 2)
+        self.assertEqual(page["limit"], 3)
+        self.assertTrue(page["has_more"])
+        self.assertEqual(page["items"], full["items"][2:5])
+
+        tail = self.request(
+            "GET", f"/api/inventory?facility_id=1&limit=3&offset={total - 1}"
+        ).json()
+        self.assertEqual(len(tail["items"]), 1)
+        self.assertFalse(tail["has_more"])
+
+        for bad in ("limit=0", "limit=501", "offset=-1"):
+            self.assertEqual(
+                self.request("GET", f"/api/inventory?facility_id=1&{bad}").status_code,
+                422,
+                bad,
+            )
+
+        stockout_full = self.request("GET", "/api/intelligence/stockout?facility_id=1").json()
+        stockout_total = stockout_full["total"]
+        self.assertGreater(stockout_total, 2)
+        stockout_page = self.request(
+            "GET", "/api/intelligence/stockout?facility_id=1&limit=2&offset=1"
+        ).json()
+        self.assertEqual(len(stockout_page["items"]), 2)
+        self.assertEqual(stockout_page["total"], stockout_total)
+        self.assertEqual(stockout_page["offset"], 1)
+        self.assertTrue(stockout_page["has_more"])
+        self.assertEqual(stockout_page["items"], stockout_full["items"][1:3])
+
+    def test_html_accessibility_contract(self) -> None:
+        """The served page exposes alert, live-region, label and SVG semantics."""
+        page = self.request("GET", "/")
+        self.assertEqual(page.status_code, 200)
+        html = page.text
+
+        self.assertRegex(
+            html,
+            r'<div id="dispensing-alert"[^>]*role="alert"[^>]*aria-live="assertive"',
+        )
+        self.assertGreaterEqual(html.count('aria-live="polite"'), 8)
+        self.assertGreaterEqual(html.count('role="img"'), 9)
+        self.assertIn('aria-label="Facility network stock health map"', html)
+        self.assertIn('aria-label="14-day consumption trend"', html)
+
+        collector = _FormControlCollector()
+        collector.feed(html)
+        self.assertGreater(len(collector.controls), 10)
+        for control in collector.controls:
+            name = control.get("id", "") or control.get("name", "")
+            self.assertTrue(
+                control.get("aria-label")
+                or control.get("aria-labelledby")
+                or name in collector.label_targets,
+                f"Form control without an accessible name: {control}",
+            )
+
+    def test_admin_token_protection(self) -> None:
+        """PHARMACY_ADMIN_TOKEN guards the destructive demo reset."""
+        original = config.ADMIN_TOKEN
+        config.ADMIN_TOKEN = "test-admin-token"
+        try:
+            denied = self.request("POST", "/api/demo/reset")
+            self.assertEqual(denied.status_code, 403)
+            self.assertIn("admin token", denied.json()["detail"].lower())
+
+            wrong = self.request(
+                "POST", "/api/demo/reset", headers={"X-Admin-Token": "wrong-token"}
+            )
+            self.assertEqual(wrong.status_code, 403)
+
+            allowed = self.request(
+                "POST", "/api/demo/reset", headers={"X-Admin-Token": "test-admin-token"}
+            )
+            self.assertEqual(allowed.status_code, 200, allowed.text)
+            self.assertEqual(allowed.json()["status"], "ok")
+        finally:
+            config.ADMIN_TOKEN = original
 
     def test_write_rate_limit_returns_429(self) -> None:
         original = config.RATE_LIMIT_WRITE_PER_MINUTE

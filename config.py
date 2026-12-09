@@ -40,7 +40,11 @@ MAX_ORDER_QUANTITY = 100_000
 # Operational security settings (safe defaults; override per deployment)
 ENABLE_API_DOCS = os.environ.get("PHARMACY_ENABLE_DOCS", "").strip().lower() in {"1", "true", "yes"}
 DEMO_RESET_TOKEN = os.environ.get("PHARMACY_DEMO_RESET_TOKEN", "").strip()
+ADMIN_TOKEN = os.environ.get("PHARMACY_ADMIN_TOKEN", "").strip()
 RATE_LIMIT_WRITE_PER_MINUTE = int(os.environ.get("PHARMACY_WRITE_RATE_LIMIT", "60"))
+
+# Page size bounds for list endpoints (inventory and stockout intelligence).
+MAX_PAGE_SIZE = 500
 
 # Demand model weights (7-day velocity is weighted higher than the 30-day average)
 DEMAND_WEIGHT_7D = 0.6

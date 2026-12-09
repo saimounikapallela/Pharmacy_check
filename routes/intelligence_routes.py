@@ -30,11 +30,27 @@ def dashboard(facility_id: int = Query(1, ge=1)) -> dict:
 
 
 @router.get("/intelligence/stockout")
-def intelligence_stockout(facility_id: int = Query(1, ge=1)) -> dict:
-    """Module 1: Predictive Stockout Intelligence."""
+def intelligence_stockout(
+    facility_id: int = Query(1, ge=1),
+    limit: int | None = Query(None, ge=1, le=config.MAX_PAGE_SIZE),
+    offset: int = Query(0, ge=0, le=1_000_000),
+) -> dict:
+    """Module 1: Predictive Stockout Intelligence with optional paging."""
     with get_db() as conn:
         require_facility(conn, facility_id)
-        return {"items": intelligence_engine.get_stockout_predictions(conn, facility_id=facility_id)}
+        items = intelligence_engine.get_stockout_predictions(conn, facility_id=facility_id)
+    total = len(items)
+    page = items[offset:]
+    if limit is not None:
+        page = page[:limit]
+    return {
+        "items": page,
+        "count": len(page),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(page) < total,
+    }
 
 
 @router.get("/intelligence/expiry")

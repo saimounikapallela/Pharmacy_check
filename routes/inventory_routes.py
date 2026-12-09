@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 import config
 from database.db import get_db
 from database.seed import seed_database
-from routes.common import require_facility
+from routes.common import require_admin_token, require_facility
 from services import inventory_service
 
 router = APIRouter(prefix="/api", tags=["Inventory & Barcode POS"])
@@ -79,8 +79,10 @@ def list_inventory(
     facility_id: int = Query(1, ge=1),
     search: str = Query("", max_length=config.MAX_SEARCH_LENGTH),
     status: str = Query("all"),
+    limit: int | None = Query(None, ge=1, le=config.MAX_PAGE_SIZE),
+    offset: int = Query(0, ge=0, le=1_000_000),
 ) -> dict:
-    """Return facility inventory with batch expiry comparisons against today."""
+    """Return facility inventory with optional ``limit``/``offset`` paging."""
     if status not in config.INVENTORY_STATUS_FILTERS:
         raise HTTPException(
             status_code=400,
@@ -90,7 +92,12 @@ def list_inventory(
         require_facility(conn, facility_id)
         try:
             return inventory_service.get_inventory(
-                conn, facility_id=facility_id, search=search, status_filter=status
+                conn,
+                facility_id=facility_id,
+                search=search,
+                status_filter=status,
+                limit=limit,
+                offset=offset,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -151,12 +158,18 @@ def api_stock_out(payload: StockOutRequest) -> dict:
 
 
 @router.post("/demo/reset")
-def reset_demo(x_demo_token: str | None = Header(default=None, alias="X-Demo-Token")) -> dict:
+def reset_demo(
+    x_demo_token: str | None = Header(default=None, alias="X-Demo-Token"),
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+) -> dict:
     """Restore the pre-seeded multi-shop demo dataset.
 
-    When ``PHARMACY_DEMO_RESET_TOKEN`` is configured, the caller must present the
-    matching ``X-Demo-Token`` header; public demo deployments can leave it unset.
+    When ``PHARMACY_ADMIN_TOKEN`` is set, the caller must also present the matching
+    ``X-Admin-Token`` header. When ``PHARMACY_DEMO_RESET_TOKEN`` is set, the caller
+    must present the matching ``X-Demo-Token`` header. Public demo deployments can
+    leave both unset.
     """
+    require_admin_token(x_admin_token)
     if config.DEMO_RESET_TOKEN and not secrets.compare_digest(
         x_demo_token or "", config.DEMO_RESET_TOKEN
     ):

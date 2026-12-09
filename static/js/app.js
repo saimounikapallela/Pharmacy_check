@@ -96,6 +96,20 @@
     setTimeout(() => toast.remove(), 5200);
   }
 
+  function showDispensingAlert(alert) {
+    const banner = $("dispensing-alert");
+    if (!banner) return;
+    if (!alert || !alert.message) {
+      banner.hidden = true;
+      banner.textContent = "";
+      banner.classList.remove("is-warning");
+      return;
+    }
+    banner.hidden = false;
+    banner.classList.toggle("is-warning", alert.status !== "out_of_stock");
+    banner.textContent = `${alert.title}: ${alert.message}`;
+  }
+
   function statusBadge(status) {
     const map = {
       healthy: ["Healthy", "badge-safe"],
@@ -167,6 +181,7 @@
     document.querySelectorAll(".view").forEach((section) => {
       section.classList.toggle("active", section.id === `view-${viewName}`);
     });
+    showDispensingAlert(null);
     window.scrollTo({ top: 0, behavior: REDUCE_MOTION ? "auto" : "smooth" });
     await refreshActiveView(options);
   }
@@ -731,6 +746,7 @@
       const preview = $("out-preview");
       preview.classList.remove("hidden");
       if (!inventory.found) {
+        showDispensingAlert(null);
         preview.innerHTML = `<div class="alert-line alert-danger">Barcode <code>${escapeHtml(
           rawCode
         )}</code> is not in the medicine catalogue.</div>`;
@@ -741,6 +757,7 @@
         return;
       }
       $("out-med-select").value = inventory.barcode;
+      showDispensingAlert(inventory.stock_alert);
       renderSalePreview(inventory);
       setPanelContent(
         "out-receipt-panel",
@@ -787,6 +804,7 @@
     try {
       const inventory = await API.lookupBarcode(rawCode, state.facilityId);
       if (!inventory.found) {
+        showDispensingAlert(null);
         setPanelContent(
           "hub-scan-result",
           `<div class="alert-line alert-warning">Barcode <code>${escapeHtml(
@@ -819,6 +837,7 @@
             .join("")
         : `<p class="muted">No partner facility currently holds valid stock.</p>`;
 
+      showDispensingAlert(inventory.stock_alert);
       setPanelContent(
         "hub-scan-result",
         `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
@@ -1661,6 +1680,7 @@
         showToast(result.message, "success");
         (result.expiry_warnings || []).forEach((warning) => showToast(warning, "warn"));
         if (result.low_stock_alert) showToast(result.low_stock_alert, "warn");
+        showDispensingAlert(result.stock_alert);
 
         const batches = (result.deducted_batches || [])
           .map(
@@ -1673,8 +1693,12 @@
         const warnings = (result.expiry_warnings || [])
           .map((warning) => `<div class="alert-line alert-warning">${escapeHtml(warning)}</div>`)
           .join("");
-        const low = result.low_stock_alert
-          ? `<div class="alert-line alert-danger">${escapeHtml(result.low_stock_alert)}</div>`
+        const low = result.stock_alert
+          ? `<div class="alert-line ${
+              result.stock_alert.status === "out_of_stock" ? "alert-danger" : "alert-warning"
+            }"><strong>${escapeHtml(result.stock_alert.title)}</strong> — ${escapeHtml(
+              result.stock_alert.message
+            )}</div>`
           : "";
 
         await loadFacilities();

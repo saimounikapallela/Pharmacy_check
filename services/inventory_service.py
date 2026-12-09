@@ -21,6 +21,39 @@ def classify_expiry(expiry_str: str, today: date | None = None) -> tuple[int, st
     return days_left, "safe"
 
 
+def build_stock_alert(
+    medicine_name: str, usable_units: int, min_stock_level: int
+) -> dict[str, Any] | None:
+    """Return a screen-reader friendly stock alert, or None when stock is healthy."""
+    if usable_units <= 0:
+        return {
+            "status": "out_of_stock",
+            "level": "critical",
+            "title": "OUT OF STOCK",
+            "message": (
+                f"{medicine_name} has 0 usable units left. "
+                "Restock now or request a transfer from a partner facility."
+            ),
+            "medicine_name": medicine_name,
+            "usable_units": 0,
+            "min_stock_level": min_stock_level,
+        }
+    if usable_units <= min_stock_level:
+        return {
+            "status": "low_stock",
+            "level": "warning",
+            "title": "LOW STOCK WARNING",
+            "message": (
+                f"Only {usable_units} usable unit(s) of {medicine_name} left "
+                f"(minimum threshold: {min_stock_level})."
+            ),
+            "medicine_name": medicine_name,
+            "usable_units": usable_units,
+            "min_stock_level": min_stock_level,
+        }
+    return None
+
+
 def parse_date(value: str, field_name: str = "Expiry date") -> date:
     """Parse an ISO date, raising a friendly ValueError on bad input."""
     try:
@@ -103,6 +136,7 @@ def lookup_barcode(
             "batches": [],
             "expiry_warnings": [],
             "partner_availability": [],
+            "stock_alert": None,
         }
 
     batch_rows = conn.execute(
@@ -165,6 +199,7 @@ def lookup_barcode(
         "batches": batches,
         "expiry_warnings": expiry_warnings,
         "partner_availability": partners,
+        "stock_alert": build_stock_alert(med["name"], usable_units, med["min_stock_level"]),
     }
 
 
@@ -400,12 +435,9 @@ def stock_out(
         remaining_to_deduct -= take
 
     updated = lookup_barcode(conn, barcode, facility_id, ref_today)
-    low_stock_alert = None
-    if updated["usable_units"] <= med["min_stock_level"]:
-        low_stock_alert = (
-            f"Low Stock Warning: Only {updated['usable_units']} usable unit(s) of {med['name']} left "
-            f"(minimum threshold: {med['min_stock_level']})."
-        )
+    stock_alert = build_stock_alert(
+        med["name"], updated["usable_units"], med["min_stock_level"]
+    )
 
     return {
         "status": "ok",
@@ -413,7 +445,10 @@ def stock_out(
         "total_amount": round(units * float(med["unit_rate"]), 2),
         "deducted_batches": deducted_batches,
         "expiry_warnings": pre_sale_warnings,
-        "low_stock_alert": low_stock_alert,
+        "stock_alert": stock_alert,
+        "low_stock_alert": (
+            f"{stock_alert['title']}: {stock_alert['message']}" if stock_alert else None
+        ),
         "inventory": updated,
     }
 
@@ -424,9 +459,11 @@ def get_inventory(
     facility_id: int,
     search: str = "",
     status_filter: str = "all",
+    limit: int | None = None,
+    offset: int = 0,
     today: date | None = None,
 ) -> dict[str, Any]:
-    """Return full medicine inventory and batch expiry details for a facility."""
+    """Return medicine inventory for a facility, optionally sliced into one page."""
     if status_filter not in config.INVENTORY_STATUS_FILTERS:
         raise ValueError(
             "Unknown status filter. Use one of: " + ", ".join(config.INVENTORY_STATUS_FILTERS)
@@ -522,9 +559,18 @@ def get_inventory(
             }
         )
 
+    total = len(items)
+    page = items[offset:]
+    if limit is not None:
+        page = page[:limit]
+
     return {
         "today": ref_today.isoformat(),
         "facility_id": facility_id,
-        "count": len(items),
-        "items": items,
+        "count": len(page),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(page) < total,
+        "items": page,
     }

@@ -9,8 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/css/styles.css?v=2.1.2" />
-  <script src="/static/vendor/chart.umd.min.js?v=2.1.2" defer></script>
+  <link rel="stylesheet" href="/static/css/styles.css?v=2.1.3" />
+  <script src="/static/vendor/chart.umd.min.js?v=2.1.3" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
 <body>
@@ -142,6 +142,7 @@
 
       <div id="toast-container" class="toast-container" aria-live="polite" role="status"></div>
       <div id="view-announcer" class="sr-only" aria-live="polite" role="status"></div>
+      <div id="dispensing-alert" class="dispensing-alert" role="alert" aria-live="assertive" aria-atomic="true" hidden></div>
 
       <main class="content" id="main-content" tabindex="-1">
         <!-- 1. DASHBOARD -->
@@ -153,7 +154,7 @@
               <h1 id="dash-title" class="hero-title">Pharmacy network overview</h1>
               <p class="hero-facility"><span id="hero-facility-name">—</span></p>
               <p class="hero-sub">Predicted shortages, shelf-life risk and cross-facility rebalancing from live inventory data.</p>
-              <div id="dashboard-signals" class="hero-signals"></div>
+              <div id="dashboard-signals" class="hero-signals" aria-live="polite"></div>
               <div class="hero-actions">
                 <button class="btn btn-teal" data-goto="intelligence">
                   Review risk queue <svg class="icon"><use href="#i-arrow"></use></svg>
@@ -181,7 +182,7 @@
             </div>
           </div>
 
-          <div class="kpi-ribbon" aria-label="Executive metrics">
+          <div class="kpi-ribbon" aria-label="Executive metrics" aria-live="polite">
             <article class="kpi">
               <div class="kpi-top"><span class="kpi-label">Network facilities</span><span class="kpi-icon teal"><svg class="icon"><use href="#i-network"></use></svg></span></div>
               <span class="kpi-value" id="kpi-facilities">--</span>
@@ -228,7 +229,7 @@
                   </button>
                 </div>
               </div>
-              <div class="chart-box chart-box-lg"><canvas id="chart-trend" aria-label="14-day consumption trend"></canvas></div>
+              <div class="chart-box chart-box-lg"><canvas id="chart-trend" role="img" aria-label="14-day consumption trend"></canvas></div>
               <div class="panel-foot" id="trend-foot">—</div>
             </section>
 
@@ -239,7 +240,7 @@
                   <h2 class="panel-title">Expiry status mix</h2>
                 </div>
               </div>
-              <div class="chart-box chart-box-lg"><canvas id="chart-expiry-pie" aria-label="Expiry status breakdown"></canvas></div>
+              <div class="chart-box chart-box-lg"><canvas id="chart-expiry-pie" role="img" aria-label="Expiry status breakdown"></canvas></div>
               <div class="panel-foot">FEFO batches compared against today</div>
             </section>
 
@@ -250,7 +251,7 @@
                   <h2 class="panel-title">Units by expiry window</h2>
                 </div>
               </div>
-              <div class="chart-box"><canvas id="chart-expiry-timeline" aria-label="Units by expiry window"></canvas></div>
+              <div class="chart-box"><canvas id="chart-expiry-timeline" role="img" aria-label="Units by expiry window"></canvas></div>
             </section>
 
             <section class="panel">
@@ -260,7 +261,7 @@
                   <h2 class="panel-title">Usage classification</h2>
                 </div>
               </div>
-              <div class="chart-box"><canvas id="chart-demand-pie" aria-label="Demand classification"></canvas></div>
+              <div class="chart-box"><canvas id="chart-demand-pie" role="img" aria-label="Demand classification"></canvas></div>
             </section>
 
             <section class="panel panel-wide">
@@ -271,7 +272,7 @@
                 </div>
                 <button class="btn btn-ghost btn-sm" data-goto="procurement">Open procurement <svg class="icon"><use href="#i-arrow"></use></svg></button>
               </div>
-              <div class="chart-box"><canvas id="chart-demand-bar" aria-label="High demand versus least bought medicines"></canvas></div>
+              <div class="chart-box"><canvas id="chart-demand-bar" role="img" aria-label="High demand versus least bought medicines"></canvas></div>
               <div id="demand-summary-lists" class="demand-lists"></div>
             </section>
 
@@ -300,7 +301,7 @@
               <label class="search-field">
                 <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
                 <span class="sr-only">Search medicine inventory</span>
-                <input type="text" id="inventory-search" class="text-input" placeholder="Search medicine, generic or barcode" autocomplete="off" />
+                <input type="text" id="inventory-search" class="text-input" placeholder="Search medicine, generic or barcode" autocomplete="off" aria-label="Search medicine inventory" />
               </label>
               <select id="inventory-filter" class="select-input" aria-label="Filter inventory by status">
                 <option value="all">All statuses</option>
@@ -312,7 +313,7 @@
             </div>
           </div>
 
-          <div class="mini-stats">
+          <div class="mini-stats" aria-live="polite" aria-label="Inventory summary">
             <div class="mini-stat"><span>Medicines shown</span><strong id="inventory-count">--</strong></div>
             <div class="mini-stat"><span>Usable units</span><strong id="inv-stat-units">--</strong></div>
             <div class="mini-stat"><span>Low stock SKUs</span><strong id="inv-stat-low">--</strong></div>
@@ -381,7 +382,7 @@
                 <select id="in-med-select" class="select-input"></select>
               </div>
 
-              <div id="in-lookup-info" class="info-banner hidden"></div>
+              <div id="in-lookup-info" class="info-banner hidden" aria-live="polite"></div>
 
               <form id="form-stock-in" class="modal-form">
                 <div class="form-grid">
@@ -432,7 +433,7 @@
                   <h2 class="panel-title">Current FEFO batches</h2>
                 </div>
               </div>
-              <div id="in-result-panel" class="empty-state">
+              <div id="in-result-panel" class="empty-state" aria-live="polite">
                 <svg class="icon"><use href="#i-box"></use></svg>
                 <p>Scan or select a medicine to inspect current batches, or save a stock-in to see the refreshed queue.</p>
               </div>
@@ -482,7 +483,7 @@
                 <select id="out-med-select" class="select-input"></select>
               </div>
 
-              <div id="out-preview" class="sell-preview hidden"></div>
+              <div id="out-preview" class="sell-preview hidden" aria-live="polite"></div>
 
               <form id="form-stock-out" class="modal-form">
                 <div class="form-grid">
@@ -508,7 +509,7 @@
                   <h2 class="panel-title">FEFO deduction &amp; alerts</h2>
                 </div>
               </div>
-              <div id="out-receipt-panel" class="empty-state">
+              <div id="out-receipt-panel" class="empty-state" aria-live="polite">
                 <svg class="icon"><use href="#i-out"></use></svg>
                 <p>Inspect the FEFO queue and partner backups before confirming a sale.</p>
               </div>
@@ -562,7 +563,7 @@
                   <h2 class="panel-title">Scanned medicine intelligence</h2>
                 </div>
               </div>
-              <div id="hub-scan-result" class="empty-state">
+              <div id="hub-scan-result" class="empty-state" aria-live="polite">
                 <svg class="icon"><use href="#i-scan"></use></svg>
                 <p>Scan any barcode to view usable stock, expired units, the FEFO queue, expiry warnings and partner availability.</p>
               </div>
@@ -589,7 +590,7 @@
             </div>
           </div>
 
-          <div class="kpi-ribbon kpi-ribbon-compact">
+          <div class="kpi-ribbon kpi-ribbon-compact" aria-live="polite" aria-label="Expiry risk metrics">
             <article class="kpi is-danger">
               <span class="kpi-label">Expired units</span>
               <span class="kpi-value" id="exp-kpi-expired">--</span>
@@ -620,7 +621,7 @@
               </div>
               <span class="badge badge-neutral">Current facility</span>
             </div>
-            <div class="chart-box"><canvas id="chart-expiry-horizon" aria-label="At-risk units by expiry window"></canvas></div>
+            <div class="chart-box"><canvas id="chart-expiry-horizon" role="img" aria-label="At-risk units by expiry window"></canvas></div>
           </section>
 
           <section class="panel table-card">
@@ -656,10 +657,10 @@
               <label class="search-field">
                 <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
                 <span class="sr-only">Search medicine across facilities</span>
-                <input type="text" id="network-search" class="text-input" placeholder="Search medicine across facilities" autocomplete="off" />
+                <input type="text" id="network-search" class="text-input" placeholder="Search medicine across facilities" autocomplete="off" aria-label="Search medicine across facilities" />
               </label>
               <label class="checkbox-label">
-                <input type="checkbox" id="network-only-available" />
+                <input type="checkbox" id="network-only-available" aria-label="Show available stock only" />
                 <span>Available only</span>
               </label>
               <button class="btn btn-outline btn-sm" id="btn-add-facility">
@@ -674,11 +675,11 @@
                 <div class="panel-kicker">Geospatial view</div>
                 <h2 class="panel-title">Facility network</h2>
               </div>
-              <div id="map-totals" class="map-totals"></div>
+              <div id="map-totals" class="map-totals" aria-live="polite"></div>
             </div>
             <div class="map-layout">
               <div class="map-wrap">
-                <svg id="network-map" role="img" aria-label="Map of pharmacy facilities and redistribution routes"></svg>
+                <svg id="network-map" role="img" aria-label="Facility network stock health map"></svg>
                 <div class="map-legend">
                   <span><i class="legend-dot is-healthy"></i>Healthy</span>
                   <span><i class="legend-dot is-warning"></i>Alerts</span>
@@ -760,7 +761,7 @@
             <h2>Medicine availability across facilities</h2>
             <span class="section-line"></span>
           </div>
-          <div id="network-results" class="network-grid"></div>
+          <div id="network-results" class="network-grid" aria-live="polite"></div>
 
           <section class="panel table-card">
             <div class="panel-head">
@@ -800,7 +801,7 @@
             </div>
           </div>
 
-          <div class="mini-stats">
+          <div class="mini-stats" aria-live="polite" aria-label="Procurement summary">
             <div class="mini-stat"><span>Purchase lines</span><strong id="proc-count">--</strong></div>
             <div class="mini-stat"><span>Immediate orders</span><strong id="proc-immediate">--</strong></div>
             <div class="mini-stat"><span>Planned reorders</span><strong id="proc-planned">--</strong></div>
@@ -892,7 +893,7 @@
               <h1 id="intelligence-title">Supply-chain intelligence</h1>
               <p class="sub">Predictive stockout forecasting, coverage analytics and the evidence behind every recommendation.</p>
             </div>
-            <div id="intel-risk-chips" class="risk-chips"></div>
+            <div id="intel-risk-chips" class="risk-chips" aria-live="polite"></div>
           </div>
 
           <div class="two-col">
@@ -903,7 +904,7 @@
                   <h2 class="panel-title">Stockout risk distribution</h2>
                 </div>
               </div>
-              <div class="chart-box"><canvas id="chart-intel-risk" aria-label="Stockout risk distribution"></canvas></div>
+              <div class="chart-box"><canvas id="chart-intel-risk" role="img" aria-label="Stockout risk distribution"></canvas></div>
             </section>
 
             <section class="panel">
@@ -913,7 +914,7 @@
                   <h2 class="panel-title">Most at-risk medicines</h2>
                 </div>
               </div>
-              <div class="chart-box"><canvas id="chart-intel-cover" aria-label="Days of stock cover versus lead time"></canvas></div>
+              <div class="chart-box"><canvas id="chart-intel-cover" role="img" aria-label="Days of stock cover versus lead time"></canvas></div>
             </section>
           </div>
 
@@ -951,16 +952,16 @@
               </div>
               <span class="badge badge-neutral">Why · who · what next</span>
             </div>
-            <div id="intel-decisions-stack" class="decision-stack"></div>
+            <div id="intel-decisions-stack" class="decision-stack" aria-live="polite"></div>
           </section>
         </section>
       </main>
     </div>
   </div>
 
-  <script src="/static/js/api.js?v=2.1.2" defer></script>
-  <script src="/static/js/scanner.js?v=2.1.2" defer></script>
-  <script src="/static/js/charts.js?v=2.1.2" defer></script>
-  <script src="/static/js/app.js?v=2.1.2" defer></script>
+  <script src="/static/js/api.js?v=2.1.3" defer></script>
+  <script src="/static/js/scanner.js?v=2.1.3" defer></script>
+  <script src="/static/js/charts.js?v=2.1.3" defer></script>
+  <script src="/static/js/app.js?v=2.1.3" defer></script>
 </body>
 </html>

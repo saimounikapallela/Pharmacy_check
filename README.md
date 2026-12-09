@@ -144,7 +144,7 @@ it to every intelligence module instead of rescanning the database per module.
 | GET | `/api/facilities` | Facilities with usable stock, alerts, SKUs, coordinates |
 | POST | `/api/facilities` | Register a facility (duplicate names rejected) |
 | GET | `/api/dashboard?facility_id=` | KPIs, chart datasets, top decisions |
-| GET | `/api/inventory?facility_id=&search=&status=` | Batch-level inventory with filter |
+| GET | `/api/inventory?facility_id=&search=&status=&limit=&offset=` | Batch-level inventory with filter and optional paging |
 | GET | `/api/barcode/{code}?facility_id=` | Medicine, batches, warnings, partner stock |
 | POST | `/api/stock-in` | Receive units / register a barcode |
 | POST | `/api/stock-out` | FEFO dispense |
@@ -152,7 +152,7 @@ it to every intelligence module instead of rescanning the database per module.
 | GET | `/api/network/map` | Map nodes, redistribution routes, network totals |
 | POST | `/api/redistribution/execute` | Atomic inter-facility transfer |
 | GET | `/api/redistribution/history` | Recent completed transfers |
-| GET | `/api/intelligence/stockout` | Module 1 |
+| GET | `/api/intelligence/stockout?facility_id=&limit=&offset=` | Module 1 with optional paging |
 | GET | `/api/intelligence/expiry` | Module 2 |
 | GET | `/api/intelligence/redistribution` | Module 3 |
 | GET | `/api/intelligence/procurement` | Module 4 |
@@ -187,6 +187,7 @@ Optional environment variables:
 | `PHARMACY_CURRENCY` | `₹` | Display currency for simulated prices |
 | `PHARMACY_ENABLE_DOCS` | off | Serve `/docs`, `/redoc` and `/openapi.json` |
 | `PHARMACY_DEMO_RESET_TOKEN` | unset | Require `X-Demo-Token` on `POST /api/demo/reset` |
+| `PHARMACY_ADMIN_TOKEN` | unset | Require `X-Admin-Token` on admin actions such as `POST /api/demo/reset` |
 | `PHARMACY_WRITE_RATE_LIMIT` | `60` | Max writes per minute per client and path (`0` disables) |
 | `LOG_LEVEL` | `WARNING` | Root log level; application logs stay at `INFO` |
 

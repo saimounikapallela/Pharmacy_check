@@ -1610,8 +1610,8 @@ code {
   font-weight: 500;
   line-height: 1.45;
 }
-.alert-danger { background: var(--danger-soft); color: #a93a3c; }
-.alert-warning { background: var(--warn-soft); color: #95610f; }
+.alert-danger { background: #fef2f2; color: #991b1b; }
+.alert-warning { background: #fffbeb; color: #92400e; }
 .alert-info { background: var(--info-soft); color: #21629f; }
 .alert-safe { background: var(--good-soft); color: var(--good); }
 
@@ -1633,6 +1633,30 @@ code {
 .empty-state p { max-width: 360px; }
 
 .hint { font-size: 0.72rem; color: var(--muted-2); margin-top: 8px; }
+
+/* Dedicated assertive banner for OUT OF STOCK / LOW STOCK results. */
+.dispensing-alert {
+  margin: 12px 26px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #fecaca;
+  border-left: 4px solid #991b1b;
+  background: #fef2f2;
+  color: #991b1b;
+  font-family: var(--font-body);
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.dispensing-alert.is-warning {
+  border-color: #fde68a;
+  border-left-color: #92400e;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.dispensing-alert[hidden] { display: none; }
 
 /* ==========================================================================
    Toasts
